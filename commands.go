@@ -721,13 +721,9 @@ func cmdOrgList(c *client) error {
 func cmdOrgCreate(c *client, args []string) error {
 	name, err := needArg(args, 0, "name")
 	if err != nil {
-		return fmt.Errorf("usage: orgs create <name> <role>\n  roles: manufacturer")
+		return fmt.Errorf("usage: orgs create <name>")
 	}
-	role, err := needArg(args, 1, "role")
-	if err != nil {
-		return fmt.Errorf("usage: orgs create <name> <role>\n  roles: manufacturer")
-	}
-	data, err := c.post("/orgs", map[string]string{"name": name, "role": role})
+	data, err := c.post("/orgs", map[string]string{"name": name})
 	if err != nil {
 		return err
 	}
