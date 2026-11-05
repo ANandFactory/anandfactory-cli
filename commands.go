@@ -416,18 +416,26 @@ func cmdPhaseList(c *client, args []string) error {
 }
 
 func cmdPhaseCreate(c *client, args []string) error {
-	if len(args) < 4 {
-		return fmt.Errorf("usage: phases create <revision_id> <name> <source_dir> <build_cmd> [sort_order]")
+	if len(args) < 3 {
+		return fmt.Errorf("usage: phases create <revision_id> <name> <build_cmd> [key=value ...]\n  keys: source_dir, repo_url, repo_ref, sort_order")
 	}
 	body := map[string]any{
-		"name":       args[1],
-		"source_dir": args[2],
-		"build_cmd":  args[3],
+		"name":      args[1],
+		"build_cmd": args[2],
 	}
-	if len(args) > 4 {
-		order := 0
-		fmt.Sscanf(args[4], "%d", &order)
-		body["sort_order"] = order
+	for _, arg := range args[3:] {
+		parts := strings.SplitN(arg, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		switch parts[0] {
+		case "source_dir", "repo_url", "repo_ref":
+			body[parts[0]] = parts[1]
+		case "sort_order":
+			order := 0
+			fmt.Sscanf(parts[1], "%d", &order)
+			body["sort_order"] = order
+		}
 	}
 	data, err := c.post("/revisions/"+args[0]+"/phases", body)
 	if err != nil {
@@ -453,7 +461,7 @@ func cmdPhaseGet(c *client, args []string) error {
 func cmdPhaseUpdate(c *client, args []string) error {
 	id, err := needArg(args, 0, "phase ID")
 	if err != nil {
-		return fmt.Errorf("usage: phases update <phase_id> [name=<val>] [source_dir=<val>] [build_cmd=<val>] [sort_order=<val>]")
+		return fmt.Errorf("usage: phases update <phase_id> [name=<val>] [source_dir=<val>] [build_cmd=<val>] [repo_url=<val>] [repo_ref=<val>] [sort_order=<val>]")
 	}
 	updates := map[string]any{}
 	for _, arg := range args[1:] {
@@ -463,7 +471,7 @@ func cmdPhaseUpdate(c *client, args []string) error {
 		}
 		key, val := parts[0], parts[1]
 		switch key {
-		case "name", "source_dir", "build_cmd":
+		case "name", "source_dir", "build_cmd", "repo_url", "repo_ref":
 			updates[key] = val
 		case "sort_order":
 			order := 0
