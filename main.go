@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const cliVersion = "0.1.0"
+const cliVersion = "0.2.0"
 
 type client struct {
 	baseURL    string
@@ -56,60 +56,90 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Printf(`anandfactory-cli v%s — AnandFactory management CLI
+	fmt.Printf(`anandfactory-cli v%s — AnandFactory platform CLI
 
-Usage: anandfactory-cli <command> [subcommand] [flags]
+Usage: anandfactory <command> [subcommand] [flags]
 
 Commands:
-  configure           Set server URL and auth token
-  stats               Show dashboard stats
+  configure              Set server URL and auth token
+  stats                  Show dashboard stats
 
-  products list       List products
-  products create     Create a product (owner)
-  products get        Get product detail
-  products update     Update a product (owner)
-  products delete     Delete a product (owner)
+  products list          List products
+  products create        Create a product
+  products get <id>      Get product detail
+  products update <id>   Update a product
+  products delete <id>   Delete a product
+  products logo <id> <f> Upload product logo
 
-  access list         List product access grants (owner)
-  access grant        Grant manufacturer access (owner)
-  access revoke       Revoke manufacturer access (owner)
+  access list <pid>           List product access grants
+  access grant <pid> <oid>    Grant org access to product
+  access revoke <pid> <oid>   Revoke org access
 
-  revisions list      List revisions for a product
-  revisions create    Create a revision (owner)
-  revisions get       Get revision detail
-  revisions update    Update a revision (owner)
-  revisions delete    Delete a revision (owner)
+  revisions list <pid>        List revisions for a product
+  revisions create <pid> <n>  Create a revision
+  revisions get <id>          Get revision detail
+  revisions update <id>       Update a revision
+  revisions delete <id>       Delete a revision
 
-  files list          List revision files
-  files upload        Upload a file to a revision (owner)
-  files delete        Delete a revision file (owner)
+  phases list <rid>           List phases for a revision
+  phases create <rid> ...     Create a phase
+  phases get <id>             Get phase detail
+  phases update <id> ...      Update a phase
+  phases delete <id>          Delete a phase
 
-  stations list       List stations
-  stations create     Create a station
-  stations get        Get station detail
-  stations update     Update a station
-  stations delete     Delete a station
-  stations build      Trigger a firmware build
-  stations download   Download built binary
+  releases list <pid>         List releases for a phase
+  releases create <pid> ...   Create a release (draft)
+  releases get <id>           Get release detail
+  releases update <id> ...    Update a release (publish, etc.)
+  releases delete <id>        Delete a release
+  releases latest <pid>       Get latest published release
 
-  firmware list       List firmware
-  firmware get        Get firmware detail
-  firmware runs       List test runs for firmware
+  files list <rid>            List revision files
+  files upload <rid> ...      Upload a file to a revision
+  files delete <id>           Delete a revision file
 
-  orgs list           List organizations (owner)
-  orgs create         Create an organization (owner)
-  orgs get            Get organization detail (owner)
-  orgs regen          Regenerate org token (owner)
-  orgs delete         Delete an organization (owner)
+  stations list               List stations
+  stations create ...         Create a station
+  stations get <id>           Get station detail
+  stations update <id> ...    Update a station
+  stations delete <id>        Delete a station
+  stations build <id> <t>     Build firmware (target or "all")
+  stations download <id> <t>  Download built binary
+  stations build-config <id>  Get build config (for CLI builds)
 
-  version             Show CLI version
+  station-access list <sid>         List station access grants
+  station-access grant <sid> <oid>  Grant org access to station
+  station-access revoke <sid> <oid> Revoke station access
+
+  runs list [--station <id>]  List test runs
+  runs get <sid> <rid>        Get test run detail
+
+  firmware list               List firmware
+  firmware get <id>           Get firmware detail
+  firmware runs <id>          List test runs for firmware
+
+  orgs list                   List organizations
+  orgs create <name>          Create an organization
+  orgs get <id>               Get organization detail
+  orgs regen <id>             Regenerate org token
+  orgs delete <id>            Delete an organization
+
+  version                     Show CLI version
+
+Build targets:
+  linux-amd64, linux-arm64, windows-386, windows-amd64,
+  windows-arm64, darwin-amd64, darwin-arm64, all
+
+Global flags:
+  --url <url>     Server URL override
+  --token <tok>   Auth token override
+  --json          Machine-readable JSON output
 
 Environment:
-  OMI_FCT_URL         Server URL (e.g. http://localhost:8443)
-  OMI_FCT_TOKEN       Auth token
+  OMI_FCT_URL     Server URL (e.g. https://platform.anandfactory.com)
+  OMI_FCT_TOKEN   Auth token
 
-Config file: ~/.anandfactory.json (set via 'configure')
-Flags --url and --token override both env and config.
+Config file: ~/.config/anandfactory/config.json (set via 'configure')
 `, cliVersion)
 }
 
@@ -160,7 +190,7 @@ func newClient() (*client, error) {
 		baseURL:    url,
 		token:      token,
 		jsonOutput: jsonOutput,
-		httpClient: &http.Client{Timeout: 60 * time.Second},
+		httpClient: &http.Client{Timeout: 10 * time.Minute},
 	}, nil
 }
 
@@ -254,6 +284,14 @@ func (c *client) put(path string, body any) ([]byte, error) {
 		return nil, err
 	}
 	return c.do("PUT", path, bytes.NewReader(data))
+}
+
+func (c *client) patch(path string, body any) ([]byte, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	return c.do("PATCH", path, bytes.NewReader(data))
 }
 
 func (c *client) del(path string) ([]byte, error) {
@@ -432,10 +470,11 @@ func stripFlags(args []string) []string {
 			skip = false
 			continue
 		}
-		if a == "--url" || a == "--token" || a == "--json" {
-			if a != "--json" {
-				skip = true
-			}
+		if a == "--url" || a == "--token" || a == "--station" || a == "--verdict" {
+			skip = true
+			continue
+		}
+		if a == "--json" {
 			continue
 		}
 		if strings.HasPrefix(a, "--") {

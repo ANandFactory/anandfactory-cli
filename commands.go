@@ -102,9 +102,30 @@ func dispatch(c *client, cmd string, args []string) error {
 			return fmt.Errorf("unknown subcommand: files %s", args[0])
 		}
 
+	case "releases", "rel":
+		if len(args) == 0 {
+			return fmt.Errorf("subcommand required: list, create, get, update, delete, latest")
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdReleaseList(c, args[1:])
+		case "create":
+			return cmdReleaseCreate(c, args[1:])
+		case "get":
+			return cmdReleaseGet(c, args[1:])
+		case "update":
+			return cmdReleaseUpdate(c, args[1:])
+		case "delete", "rm":
+			return cmdReleaseDelete(c, args[1:])
+		case "latest":
+			return cmdReleaseLatest(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: releases %s", args[0])
+		}
+
 	case "stations", "st":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, get, update, delete, build, download")
+			return fmt.Errorf("subcommand required: list, create, get, update, delete, build, download, build-config")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -121,8 +142,38 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdStationBuild(c, args[1:])
 		case "download", "dl":
 			return cmdStationDownload(c, args[1:])
+		case "build-config", "bc":
+			return cmdStationBuildConfig(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: stations %s", args[0])
+		}
+
+	case "station-access", "sa":
+		if len(args) == 0 {
+			return fmt.Errorf("subcommand required: list, grant, revoke")
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdStationAccessList(c, args[1:])
+		case "grant":
+			return cmdStationAccessGrant(c, args[1:])
+		case "revoke":
+			return cmdStationAccessRevoke(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: station-access %s", args[0])
+		}
+
+	case "runs":
+		if len(args) == 0 {
+			return fmt.Errorf("subcommand required: list, get")
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdRunList(c, args[1:])
+		case "get":
+			return cmdRunGet(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: runs %s", args[0])
 		}
 
 	case "firmware", "fw":
@@ -642,11 +693,19 @@ func cmdStationDelete(c *client, args []string) error {
 func cmdStationBuild(c *client, args []string) error {
 	id, err := needArg(args, 0, "station ID")
 	if err != nil {
-		return fmt.Errorf("usage: stations build <station_id> <target>\n  targets: linux-amd64, windows-386, darwin-arm64")
+		return fmt.Errorf("usage: stations build <station_id> <target>\n  targets: linux-amd64, linux-arm64, windows-386, windows-amd64, windows-arm64, darwin-amd64, darwin-arm64, all")
 	}
-	target, err := needArg(args, 1, "target")
-	if err != nil {
-		return fmt.Errorf("usage: stations build <station_id> <target>\n  targets: linux-amd64, windows-386, darwin-arm64")
+	target := "linux-amd64"
+	if len(args) > 1 {
+		target = args[1]
+	}
+	if target == "all" {
+		data, err := c.post("/stations/"+id+"/build?target=all", nil)
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
 	}
 	data, err := c.post("/stations/"+id+"/build/"+target, nil)
 	if err != nil {
@@ -659,13 +718,13 @@ func cmdStationBuild(c *client, args []string) error {
 func cmdStationDownload(c *client, args []string) error {
 	id, err := needArg(args, 0, "station ID")
 	if err != nil {
-		return fmt.Errorf("usage: stations download <station_id> <target> [output_path]")
+		return fmt.Errorf("usage: stations download <station_id> [target] [output_path]")
 	}
-	target, err := needArg(args, 1, "target")
-	if err != nil {
-		return fmt.Errorf("usage: stations download <station_id> <target> [output_path]")
+	target := "linux-amd64"
+	if len(args) > 1 {
+		target = args[1]
 	}
-	destPath := fmt.Sprintf("fct-%s-%s", id[:min(8, len(id))], target)
+	destPath := fmt.Sprintf("station-%s-%s.zip", id[:min(8, len(id))], target)
 	if len(args) > 2 {
 		destPath = args[2]
 	}
@@ -708,6 +767,214 @@ func cmdFirmwareRuns(c *client, args []string) error {
 		path += "?verdict=" + verdict
 	}
 	data, err := c.get(path)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+// --- Releases ---
+
+func cmdReleaseList(c *client, args []string) error {
+	phaseID, err := needArg(args, 0, "phase ID")
+	if err != nil {
+		return fmt.Errorf("usage: releases list <phase_id>")
+	}
+	data, err := c.get("/phases/" + phaseID + "/releases")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdReleaseCreate(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: releases create <phase_id> <version> [notes=<text>] [build_ref=<ref>] [status=draft|published]")
+	}
+	body := map[string]string{
+		"version": args[1],
+	}
+	for _, arg := range args[2:] {
+		parts := strings.SplitN(arg, "=", 2)
+		if len(parts) == 2 {
+			switch parts[0] {
+			case "notes", "build_ref", "status":
+				body[parts[0]] = parts[1]
+			}
+		}
+	}
+	data, err := c.post("/phases/"+args[0]+"/releases", body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdReleaseGet(c *client, args []string) error {
+	id, err := needArg(args, 0, "release ID")
+	if err != nil {
+		return fmt.Errorf("usage: releases get <release_id>")
+	}
+	data, err := c.get("/releases/" + id)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdReleaseUpdate(c *client, args []string) error {
+	id, err := needArg(args, 0, "release ID")
+	if err != nil {
+		return fmt.Errorf("usage: releases update <release_id> [version=<v>] [notes=<text>] [build_ref=<ref>] [status=draft|published]")
+	}
+	updates := map[string]string{}
+	for _, arg := range args[1:] {
+		parts := strings.SplitN(arg, "=", 2)
+		if len(parts) == 2 {
+			switch parts[0] {
+			case "version", "notes", "build_ref", "status":
+				updates[parts[0]] = parts[1]
+			}
+		}
+	}
+	if len(updates) == 0 {
+		return fmt.Errorf("no fields to update")
+	}
+	data, err := c.patch("/releases/"+id, updates)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdReleaseDelete(c *client, args []string) error {
+	id, err := needArg(args, 0, "release ID")
+	if err != nil {
+		return fmt.Errorf("usage: releases delete <release_id>")
+	}
+	data, err := c.del("/releases/" + id)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdReleaseLatest(c *client, args []string) error {
+	phaseID, err := needArg(args, 0, "phase ID")
+	if err != nil {
+		return fmt.Errorf("usage: releases latest <phase_id>")
+	}
+	data, err := c.get("/phases/" + phaseID + "/releases/latest")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+// --- Station Access ---
+
+func cmdStationAccessList(c *client, args []string) error {
+	stationID, err := needArg(args, 0, "station ID")
+	if err != nil {
+		return fmt.Errorf("usage: station-access list <station_id>")
+	}
+	data, err := c.get("/stations/" + stationID + "/access")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdStationAccessGrant(c *client, args []string) error {
+	stationID, err := needArg(args, 0, "station ID")
+	if err != nil {
+		return fmt.Errorf("usage: station-access grant <station_id> <org_id> [role]")
+	}
+	orgID, err := needArg(args, 1, "org ID")
+	if err != nil {
+		return fmt.Errorf("usage: station-access grant <station_id> <org_id> [role]")
+	}
+	role := "role_manufacturer"
+	if len(args) > 2 {
+		role = args[2]
+	}
+	data, err := c.post("/stations/"+stationID+"/access", map[string]string{
+		"org_id": orgID,
+		"role":   role,
+	})
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdStationAccessRevoke(c *client, args []string) error {
+	stationID, err := needArg(args, 0, "station ID")
+	if err != nil {
+		return fmt.Errorf("usage: station-access revoke <station_id> <org_id>")
+	}
+	orgID, err := needArg(args, 1, "org ID")
+	if err != nil {
+		return fmt.Errorf("usage: station-access revoke <station_id> <org_id>")
+	}
+	data, err := c.del("/stations/" + stationID + "/access/" + orgID)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+// --- Build Config ---
+
+func cmdStationBuildConfig(c *client, args []string) error {
+	id, err := needArg(args, 0, "station ID")
+	if err != nil {
+		return fmt.Errorf("usage: stations build-config <station_id>")
+	}
+	data, err := c.get("/stations/" + id + "/build-config")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+// --- Runs ---
+
+func cmdRunList(c *client, args []string) error {
+	path := "/runs"
+	stationID := flagVal(os.Args, "--station")
+	if stationID != "" {
+		path += "?station_id=" + stationID
+	}
+	data, err := c.get(path)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRunGet(c *client, args []string) error {
+	stationID, err := needArg(args, 0, "station ID")
+	if err != nil {
+		return fmt.Errorf("usage: runs get <station_id> <run_id>")
+	}
+	runID, err := needArg(args, 1, "run ID")
+	if err != nil {
+		return fmt.Errorf("usage: runs get <station_id> <run_id>")
+	}
+	data, err := c.get("/stations/" + stationID + "/runs/" + runID)
 	if err != nil {
 		return err
 	}
