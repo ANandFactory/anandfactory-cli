@@ -13,13 +13,14 @@ import (
 	"time"
 )
 
-const cliVersion = "0.2.0"
+const cliVersion = "0.3.0"
 
 type client struct {
 	baseURL    string
 	token      string
 	httpClient *http.Client
 	jsonOutput bool
+	dryRun     bool
 }
 
 func main() {
@@ -39,6 +40,10 @@ func main() {
 	}
 	if cmd == "configure" {
 		cmdConfigure(os.Args[2:])
+		return
+	}
+	if cmd == "schema" {
+		cmdSchema(os.Args[2:])
 		return
 	}
 
@@ -124,6 +129,7 @@ Commands:
   orgs regen <id>             Regenerate org token
   orgs delete <id>            Delete an organization
 
+  schema [command]             Show API schema (agent self-discovery)
   version                     Show CLI version
 
 Build targets:
@@ -134,6 +140,7 @@ Global flags:
   --url <url>     Server URL override
   --token <tok>   Auth token override
   --json          Machine-readable JSON output
+  --dry-run       Validate without executing (mutations only)
 
 Environment:
   OMI_FCT_URL     Server URL (e.g. https://platform.anandfactory.com)
@@ -180,9 +187,13 @@ func newClient() (*client, error) {
 	url = strings.TrimRight(url, "/")
 
 	jsonOutput := false
+	dryRun := false
 	for _, a := range os.Args {
 		if a == "--json" {
 			jsonOutput = true
+		}
+		if a == "--dry-run" {
+			dryRun = true
 		}
 	}
 
@@ -190,6 +201,7 @@ func newClient() (*client, error) {
 		baseURL:    url,
 		token:      token,
 		jsonOutput: jsonOutput,
+		dryRun:     dryRun,
 		httpClient: &http.Client{Timeout: 10 * time.Minute},
 	}, nil
 }
@@ -275,6 +287,9 @@ func (c *client) post(path string, body any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.dryRun {
+		return c.dryRunResult("POST", path, data)
+	}
 	return c.do("POST", path, bytes.NewReader(data))
 }
 
@@ -282,6 +297,9 @@ func (c *client) put(path string, body any) ([]byte, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
+	}
+	if c.dryRun {
+		return c.dryRunResult("PUT", path, data)
 	}
 	return c.do("PUT", path, bytes.NewReader(data))
 }
@@ -291,11 +309,32 @@ func (c *client) patch(path string, body any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.dryRun {
+		return c.dryRunResult("PATCH", path, data)
+	}
 	return c.do("PATCH", path, bytes.NewReader(data))
 }
 
 func (c *client) del(path string) ([]byte, error) {
+	if c.dryRun {
+		return c.dryRunResult("DELETE", path, nil)
+	}
 	return c.do("DELETE", path, nil)
+}
+
+func (c *client) dryRunResult(method, path string, body []byte) ([]byte, error) {
+	result := map[string]any{
+		"dry_run": true,
+		"method":  method,
+		"url":     c.baseURL + "/api/v1" + path,
+	}
+	if body != nil {
+		var parsed any
+		if json.Unmarshal(body, &parsed) == nil {
+			result["body"] = parsed
+		}
+	}
+	return json.Marshal(result)
 }
 
 func (c *client) do(method, path string, body io.Reader) ([]byte, error) {
@@ -429,12 +468,101 @@ func (c *client) printJSON(data []byte) {
 	fmt.Println(buf.String())
 }
 
-func (c *client) printResult(data []byte) {
+func (c *client) printResult(data []byte, breadcrumbs ...string) {
 	if c.jsonOutput {
 		c.printJSON(data)
 		return
 	}
 	c.printJSON(data)
+	if len(breadcrumbs) > 0 {
+		fmt.Fprintf(os.Stderr, "\n--- next steps ---\n")
+		for _, b := range breadcrumbs {
+			fmt.Fprintf(os.Stderr, "  %s\n", b)
+		}
+	}
+}
+
+// --- Schema (agent self-discovery) ---
+
+type paramSchema struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Required bool   `json:"required"`
+	Desc     string `json:"description"`
+}
+
+type cmdDef struct {
+	Command    string        `json:"command"`
+	Method     string        `json:"method"`
+	Path       string        `json:"path"`
+	Desc       string        `json:"description"`
+	Params     []paramSchema `json:"params,omitempty"`
+	Flags      []paramSchema `json:"flags,omitempty"`
+	Breadcrumb []string      `json:"breadcrumbs,omitempty"`
+}
+
+var commandRegistry = []cmdDef{
+	{"stats", "GET", "/stats", "Dashboard stats", nil, nil, nil},
+	{"products list", "GET", "/products", "List all products", nil, nil, []string{"products get <id>"}},
+	{"products create", "POST", "/products", "Create a product", []paramSchema{{"name", "string", true, "Product name"}}, nil, []string{"revisions create <product_id> <name>", "access grant <product_id> <org_id>"}},
+	{"products get", "GET", "/products/:id", "Get product detail", []paramSchema{{"id", "uuid", true, "Product ID"}}, nil, []string{"revisions list <product_id>", "access list <product_id>"}},
+	{"products update", "PUT", "/products/:id", "Update product", []paramSchema{{"id", "uuid", true, "Product ID"}, {"name", "string", true, "New name"}}, nil, nil},
+	{"products delete", "DELETE", "/products/:id", "Delete product", []paramSchema{{"id", "uuid", true, "Product ID"}}, nil, nil},
+	{"revisions list", "GET", "/products/:pid/revisions", "List revisions for product", []paramSchema{{"product_id", "uuid", true, "Product ID"}}, nil, []string{"revisions get <id>"}},
+	{"revisions create", "POST", "/products/:pid/revisions", "Create revision", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"name", "string", true, "Revision name"}}, nil, []string{"phases create <revision_id> <name> <build_cmd>"}},
+	{"revisions get", "GET", "/revisions/:id", "Get revision detail", []paramSchema{{"id", "uuid", true, "Revision ID"}}, nil, []string{"phases list <revision_id>", "files list <revision_id>"}},
+	{"phases list", "GET", "/revisions/:rid/phases", "List phases for revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, []string{"phases get <id>", "releases list <phase_id>"}},
+	{"phases create", "POST", "/revisions/:rid/phases", "Create phase", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"name", "string", true, "Phase name"}, {"build_cmd", "string", true, "Build command template"}}, nil, []string{"releases create <phase_id> <version>", "stations create ..."}},
+	{"phases get", "GET", "/phases/:id", "Get phase detail", []paramSchema{{"id", "uuid", true, "Phase ID"}}, nil, []string{"releases list <phase_id>", "releases latest <phase_id>"}},
+	{"releases list", "GET", "/phases/:pid/releases", "List releases for phase", []paramSchema{{"phase_id", "uuid", true, "Phase ID"}}, nil, []string{"releases create <phase_id> <version>", "releases latest <phase_id>"}},
+	{"releases create", "POST", "/phases/:pid/releases", "Create release (draft)", []paramSchema{{"phase_id", "uuid", true, "Phase ID"}, {"version", "string", true, "Semver version (e.g. v1.0.0)"}}, nil, []string{"releases update <id> status=published", "stations build <station_id> <target>"}},
+	{"releases get", "GET", "/releases/:id", "Get release detail", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, []string{"releases update <id> status=published"}},
+	{"releases update", "PATCH", "/releases/:id", "Update release", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, []string{"stations build <station_id> <target>"}},
+	{"releases delete", "DELETE", "/releases/:id", "Delete release", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, nil},
+	{"releases latest", "GET", "/phases/:pid/releases/latest", "Get latest published release", []paramSchema{{"phase_id", "uuid", true, "Phase ID"}}, nil, []string{"stations build <station_id> <target>"}},
+	{"stations list", "GET", "/stations", "List all stations", nil, nil, []string{"stations get <id>"}},
+	{"stations create", "POST", "/stations", "Create station", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"revision_id", "uuid", true, "Revision ID"}, {"phase_id", "uuid", true, "Phase ID"}, {"location", "string", true, "Physical location"}, {"operator", "string", true, "Operator name"}}, nil, []string{"stations build <id> <target>", "station-access grant <id> <org_id>"}},
+	{"stations get", "GET", "/stations/:id", "Get station detail", []paramSchema{{"id", "uuid", true, "Station ID"}}, nil, []string{"stations build <id> <target>", "stations download <id> <target>", "station-access list <id>", "runs list --station <id>"}},
+	{"stations build", "POST", "/stations/:id/build/:target", "Build firmware", []paramSchema{{"id", "uuid", true, "Station ID"}, {"target", "string", false, "Build target (default: linux-amd64, or 'all')"}}, nil, []string{"stations download <id> <target>"}},
+	{"stations download", "GET", "/stations/:id/download/:target", "Download built binary (zip)", []paramSchema{{"id", "uuid", true, "Station ID"}, {"target", "string", false, "Build target (default: auto-detect from OS)"}}, nil, nil},
+	{"stations build-config", "GET", "/stations/:id/build-config", "Get build config for CLI-side builds", []paramSchema{{"id", "uuid", true, "Station ID"}}, nil, nil},
+	{"runs list", "GET", "/runs", "List test runs", nil, []paramSchema{{"--station", "uuid", false, "Filter by station ID"}}, []string{"runs get <station_id> <run_id>"}},
+	{"firmware list", "GET", "/firmware", "List firmware", nil, nil, []string{"firmware get <id>", "firmware runs <id>"}},
+	{"firmware get", "GET", "/firmware/:id", "Get firmware detail", []paramSchema{{"id", "uuid", true, "Firmware ID"}}, nil, []string{"firmware runs <id>"}},
+	{"firmware runs", "GET", "/firmware/:id/runs", "List test runs for firmware", []paramSchema{{"id", "uuid", true, "Firmware ID"}}, []paramSchema{{"--verdict", "string", false, "Filter: PASS or FAIL"}}, nil},
+	{"orgs list", "GET", "/orgs", "List organizations", nil, nil, []string{"orgs get <id>"}},
+	{"orgs create", "POST", "/orgs", "Create organization", []paramSchema{{"name", "string", true, "Org name"}}, nil, []string{"access grant <product_id> <org_id>", "stations create ..."}},
+	{"orgs get", "GET", "/orgs/:id", "Get org detail", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
+	{"orgs regen", "POST", "/orgs/:id/regen", "Regenerate org token", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
+}
+
+func cmdSchema(args []string) {
+	if len(args) == 0 {
+		data, _ := json.MarshalIndent(commandRegistry, "", "  ")
+		fmt.Println(string(data))
+		return
+	}
+	query := strings.Join(args, " ")
+	for _, cmd := range commandRegistry {
+		if cmd.Command == query {
+			data, _ := json.MarshalIndent(cmd, "", "  ")
+			fmt.Println(string(data))
+			return
+		}
+	}
+	var matches []cmdDef
+	for _, cmd := range commandRegistry {
+		if strings.HasPrefix(cmd.Command, args[0]) {
+			matches = append(matches, cmd)
+		}
+	}
+	if len(matches) > 0 {
+		data, _ := json.MarshalIndent(matches, "", "  ")
+		fmt.Println(string(data))
+		return
+	}
+	fmt.Fprintf(os.Stderr, "no matching command: %s\n", query)
+	os.Exit(1)
 }
 
 func needArg(args []string, index int, name string) (string, error) {
@@ -474,7 +602,7 @@ func stripFlags(args []string) []string {
 			skip = true
 			continue
 		}
-		if a == "--json" {
+		if a == "--json" || a == "--dry-run" {
 			continue
 		}
 		if strings.HasPrefix(a, "--") {

@@ -222,7 +222,11 @@ func cmdStats(c *client) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		"anandfactory products list",
+		"anandfactory stations list",
+		"anandfactory orgs list",
+	)
 	return nil
 }
 
@@ -233,7 +237,10 @@ func cmdProductList(c *client) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		"anandfactory products get <id>",
+		"anandfactory products create <name>",
+	)
 	return nil
 }
 
@@ -249,7 +256,11 @@ func cmdProductCreate(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		"anandfactory revisions create <product_id> <name>",
+		"anandfactory access grant <product_id> <org_id>",
+		"anandfactory products logo <product_id> <file>",
+	)
 	return nil
 }
 
@@ -262,7 +273,10 @@ func cmdProductGet(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		fmt.Sprintf("anandfactory revisions list %s", id),
+		fmt.Sprintf("anandfactory access list %s", id),
+	)
 	return nil
 }
 
@@ -390,7 +404,10 @@ func cmdRevisionCreate(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		"anandfactory phases create <revision_id> <name> <build_cmd>",
+		"anandfactory files upload <revision_id> <category> <file>",
+	)
 	return nil
 }
 
@@ -403,7 +420,10 @@ func cmdRevisionGet(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		fmt.Sprintf("anandfactory phases list %s", id),
+		fmt.Sprintf("anandfactory files list %s", id),
+	)
 	return nil
 }
 
@@ -611,7 +631,10 @@ func cmdStationList(c *client) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		"anandfactory stations get <id>",
+		"anandfactory stations build <id> <target>",
+	)
 	return nil
 }
 
@@ -629,7 +652,10 @@ func cmdStationCreate(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		"anandfactory stations build <station_id> <target>",
+		"anandfactory station-access grant <station_id> <org_id>",
+	)
 	return nil
 }
 
@@ -642,7 +668,13 @@ func cmdStationGet(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		fmt.Sprintf("anandfactory stations build %s <target>", id),
+		fmt.Sprintf("anandfactory stations download %s <target>", id),
+		fmt.Sprintf("anandfactory stations build-config %s", id),
+		fmt.Sprintf("anandfactory station-access list %s", id),
+		fmt.Sprintf("anandfactory runs list --station %s", id),
+	)
 	return nil
 }
 
@@ -699,19 +731,23 @@ func cmdStationBuild(c *client, args []string) error {
 	if len(args) > 1 {
 		target = args[1]
 	}
+	bc := []string{fmt.Sprintf("anandfactory stations download %s %s", id, target)}
 	if target == "all" {
 		data, err := c.post("/stations/"+id+"/build?target=all", nil)
 		if err != nil {
 			return err
 		}
-		c.printResult(data)
+		c.printResult(data,
+			fmt.Sprintf("anandfactory stations download %s linux-amd64", id),
+			fmt.Sprintf("anandfactory stations download %s darwin-arm64", id),
+		)
 		return nil
 	}
 	data, err := c.post("/stations/"+id+"/build/"+target, nil)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data, bc...)
 	return nil
 }
 
@@ -809,7 +845,10 @@ func cmdReleaseCreate(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		"anandfactory releases update <id> status=published",
+		"anandfactory stations build <station_id> <target>",
+	)
 	return nil
 }
 
