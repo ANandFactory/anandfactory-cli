@@ -23,13 +23,37 @@ type client struct {
 	dryRun     bool
 }
 
+// stripGlobalFlags removes --org/--url/--token/--json/--dry-run (and their values)
+// from the argument list so the first positional arg is the command name.
+func stripGlobalFlags(args []string) []string {
+	var out []string
+	skip := false
+	for _, a := range args {
+		if skip {
+			skip = false
+			continue
+		}
+		switch a {
+		case "--org", "--url", "--token":
+			skip = true // consume the next arg (the value)
+		case "--json", "--dry-run":
+			// no value to consume
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 func main() {
-	if len(os.Args) < 2 {
+	// Strip global flags to find the actual command
+	args := stripGlobalFlags(os.Args[1:])
+	if len(args) < 1 {
 		printUsage()
 		os.Exit(2)
 	}
 
-	cmd := os.Args[1]
+	cmd := args[0]
 	if cmd == "help" || cmd == "--help" || cmd == "-h" {
 		printUsage()
 		return
@@ -54,7 +78,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := dispatch(c, cmd, os.Args[2:]); err != nil {
+	if err := dispatch(c, cmd, args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
