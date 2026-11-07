@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const cliVersion = "0.3.0"
+const cliVersion = "0.4.0"
 
 type client struct {
 	baseURL    string
@@ -86,18 +86,18 @@ Commands:
   revisions update <id>       Update a revision
   revisions delete <id>       Delete a revision
 
-  phases list <rid>           List phases for a revision
-  phases create <rid> ...     Create a phase
-  phases get <id>             Get phase detail
-  phases update <id> ...      Update a phase
-  phases delete <id>          Delete a phase
+  programs list <rid>          List programs for a revision
+  programs create <rid> ...    Create a program
+  programs get <id>            Get program detail
+  programs update <id> ...     Update a program
+  programs delete <id>         Delete a program
 
-  releases list <pid>         List releases for a phase
-  releases create <pid> ...   Create a release (draft)
-  releases get <id>           Get release detail
-  releases update <id> ...    Update a release (publish, etc.)
-  releases delete <id>        Delete a release
-  releases latest <pid>       Get latest published release
+  releases list <pid>          List releases for a program
+  releases create <pid> ...    Create a release (draft)
+  releases get <id>            Get release detail
+  releases update <id> ...     Update a release (publish, etc.)
+  releases delete <id>         Delete a release
+  releases latest <pid>        Get latest published release
 
   files list <rid>            List revision files
   files upload <rid> ...      Upload a file to a revision
@@ -139,8 +139,19 @@ Build targets:
 Global flags:
   --url <url>     Server URL override
   --token <tok>   Auth token override
+  --org <name>    Use org profile (token + URL from config)
   --json          Machine-readable JSON output
   --dry-run       Validate without executing (mutations only)
+
+Multi-org setup:
+  configure --org <name> --token <tok> [--url <url>] [--default]
+  configure --list          List configured org profiles
+
+  Example:
+    anandfactory configure --org based --token pa_... --default
+    anandfactory configure --org gettop --token org_...
+    anandfactory --org gettop stations list
+    anandfactory releases create ...     (uses default org: based)
 
 Environment:
   OMI_FCT_URL     Server URL (e.g. https://platform.anandfactory.com)
@@ -164,16 +175,37 @@ func newClient() (*client, error) {
 		}
 	}
 
-	// Check for --url and --token flags anywhere in args
+	// --org selects an org profile (token + optional URL override)
+	orgName := ""
+	for i, a := range os.Args {
+		if a == "--org" && i+1 < len(os.Args) {
+			orgName = os.Args[i+1]
+		}
+	}
+	if orgName == "" && cfg != nil && cfg.DefaultOrg != "" {
+		orgName = cfg.DefaultOrg
+	}
+	if orgName != "" && cfg != nil && cfg.Orgs != nil {
+		prof, ok := cfg.Orgs[orgName]
+		if !ok {
+			var names []string
+			for k := range cfg.Orgs {
+				names = append(names, k)
+			}
+			return nil, fmt.Errorf("org %q not found in config (available: %s)", orgName, strings.Join(names, ", "))
+		}
+		token = prof.Token
+		if prof.URL != "" {
+			url = prof.URL
+		}
+	}
+
 	for i, a := range os.Args {
 		if a == "--url" && i+1 < len(os.Args) {
 			url = os.Args[i+1]
 		}
 		if a == "--token" && i+1 < len(os.Args) {
 			token = os.Args[i+1]
-		}
-		if a == "--json" {
-			// handled below
 		}
 	}
 
@@ -206,9 +238,16 @@ func newClient() (*client, error) {
 	}, nil
 }
 
-type clientConfig struct {
-	URL   string `json:"url"`
+type orgProfile struct {
 	Token string `json:"token"`
+	URL   string `json:"url,omitempty"`
+}
+
+type clientConfig struct {
+	URL        string                `json:"url"`
+	Token      string                `json:"token"`
+	DefaultOrg string                `json:"default_org,omitempty"`
+	Orgs       map[string]orgProfile `json:"orgs,omitempty"`
 }
 
 func configPath() string {
@@ -247,23 +286,114 @@ func cmdConfigure(args []string) {
 		cfg = &clientConfig{}
 	}
 
+	var orgName, urlVal, tokenVal string
+	setDefault := false
+	listOrgs := false
+
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--org":
+			if i+1 < len(args) {
+				orgName = args[i+1]
+				i++
+			}
 		case "--url":
 			if i+1 < len(args) {
-				cfg.URL = args[i+1]
+				urlVal = args[i+1]
 				i++
 			}
 		case "--token":
 			if i+1 < len(args) {
-				cfg.Token = args[i+1]
+				tokenVal = args[i+1]
 				i++
 			}
+		case "--default":
+			setDefault = true
+		case "--list":
+			listOrgs = true
 		}
 	}
 
+	if listOrgs {
+		fmt.Printf("Config: %s\n", configPath())
+		if cfg.URL != "" {
+			fmt.Printf("  Global URL:   %s\n", cfg.URL)
+		}
+		if cfg.Token != "" {
+			fmt.Printf("  Global Token: %s...%s\n", cfg.Token[:min(8, len(cfg.Token))], cfg.Token[max(0, len(cfg.Token)-4):])
+		}
+		if cfg.DefaultOrg != "" {
+			fmt.Printf("  Default org:  %s\n", cfg.DefaultOrg)
+		}
+		if len(cfg.Orgs) > 0 {
+			fmt.Printf("\nOrg profiles:\n")
+			for name, prof := range cfg.Orgs {
+				marker := ""
+				if name == cfg.DefaultOrg {
+					marker = " (default)"
+				}
+				urlInfo := "(global URL)"
+				if prof.URL != "" {
+					urlInfo = prof.URL
+				}
+				fmt.Printf("  %-12s  %s...%s  %s%s\n", name, prof.Token[:min(8, len(prof.Token))], prof.Token[max(0, len(prof.Token)-4):], urlInfo, marker)
+			}
+		} else {
+			fmt.Printf("\nNo org profiles configured.\n")
+		}
+		return
+	}
+
+	if orgName != "" {
+		if cfg.Orgs == nil {
+			cfg.Orgs = make(map[string]orgProfile)
+		}
+		prof := cfg.Orgs[orgName]
+		if tokenVal != "" {
+			prof.Token = tokenVal
+		}
+		if urlVal != "" {
+			prof.URL = urlVal
+		}
+		if prof.Token == "" {
+			fmt.Fprintf(os.Stderr, "Usage: anandfactory configure --org <name> --token <token> [--url <url>] [--default]\n")
+			os.Exit(2)
+		}
+		cfg.Orgs[orgName] = prof
+		if setDefault {
+			cfg.DefaultOrg = orgName
+		}
+		if err := saveClientConfig(cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "error saving config: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Config saved to %s\n", configPath())
+		fmt.Printf("  Org:   %s\n", orgName)
+		fmt.Printf("  Token: %s...%s\n", prof.Token[:min(8, len(prof.Token))], prof.Token[max(0, len(prof.Token)-4):])
+		if prof.URL != "" {
+			fmt.Printf("  URL:   %s\n", prof.URL)
+		}
+		if setDefault {
+			fmt.Printf("  (set as default org)\n")
+		}
+		return
+	}
+
+	if urlVal != "" {
+		cfg.URL = urlVal
+	}
+	if tokenVal != "" {
+		cfg.Token = tokenVal
+	}
+	if setDefault && cfg.DefaultOrg != "" {
+		cfg.DefaultOrg = ""
+		fmt.Printf("Cleared default org\n")
+	}
+
 	if cfg.URL == "" || cfg.Token == "" {
-		fmt.Fprintf(os.Stderr, "Usage: anandfactory-cli configure --url <server_url> --token <auth_token>\n")
+		fmt.Fprintf(os.Stderr, "Usage: anandfactory configure --url <server_url> --token <auth_token>\n")
+		fmt.Fprintf(os.Stderr, "       anandfactory configure --org <name> --token <token> [--url <url>] [--default]\n")
+		fmt.Fprintf(os.Stderr, "       anandfactory configure --list\n")
 		os.Exit(2)
 	}
 
@@ -273,7 +403,7 @@ func cmdConfigure(args []string) {
 	}
 	fmt.Printf("Config saved to %s\n", configPath())
 	fmt.Printf("  URL:   %s\n", cfg.URL)
-	fmt.Printf("  Token: %s...%s\n", cfg.Token[:8], cfg.Token[len(cfg.Token)-4:])
+	fmt.Printf("  Token: %s...%s\n", cfg.Token[:min(8, len(cfg.Token))], cfg.Token[max(0, len(cfg.Token)-4):])
 }
 
 // --- HTTP helpers ---
@@ -509,19 +639,19 @@ var commandRegistry = []cmdDef{
 	{"products update", "PUT", "/products/:id", "Update product", []paramSchema{{"id", "uuid", true, "Product ID"}, {"name", "string", true, "New name"}}, nil, nil},
 	{"products delete", "DELETE", "/products/:id", "Delete product", []paramSchema{{"id", "uuid", true, "Product ID"}}, nil, nil},
 	{"revisions list", "GET", "/products/:pid/revisions", "List revisions for product", []paramSchema{{"product_id", "uuid", true, "Product ID"}}, nil, []string{"revisions get <id>"}},
-	{"revisions create", "POST", "/products/:pid/revisions", "Create revision", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"name", "string", true, "Revision name"}}, nil, []string{"phases create <revision_id> <name> <build_cmd>"}},
-	{"revisions get", "GET", "/revisions/:id", "Get revision detail", []paramSchema{{"id", "uuid", true, "Revision ID"}}, nil, []string{"phases list <revision_id>", "files list <revision_id>"}},
-	{"phases list", "GET", "/revisions/:rid/phases", "List phases for revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, []string{"phases get <id>", "releases list <phase_id>"}},
-	{"phases create", "POST", "/revisions/:rid/phases", "Create phase", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"name", "string", true, "Phase name"}, {"build_cmd", "string", true, "Build command template"}}, nil, []string{"releases create <phase_id> <version>", "stations create ..."}},
-	{"phases get", "GET", "/phases/:id", "Get phase detail", []paramSchema{{"id", "uuid", true, "Phase ID"}}, nil, []string{"releases list <phase_id>", "releases latest <phase_id>"}},
-	{"releases list", "GET", "/phases/:pid/releases", "List releases for phase", []paramSchema{{"phase_id", "uuid", true, "Phase ID"}}, nil, []string{"releases create <phase_id> <version>", "releases latest <phase_id>"}},
-	{"releases create", "POST", "/phases/:pid/releases", "Create release (draft)", []paramSchema{{"phase_id", "uuid", true, "Phase ID"}, {"version", "string", true, "Semver version (e.g. v1.0.0)"}}, nil, []string{"releases update <id> status=published", "stations build <station_id> <target>"}},
+	{"revisions create", "POST", "/products/:pid/revisions", "Create revision", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"name", "string", true, "Revision name"}}, nil, []string{"programs create <revision_id> <name> <build_cmd>"}},
+	{"revisions get", "GET", "/revisions/:id", "Get revision detail", []paramSchema{{"id", "uuid", true, "Revision ID"}}, nil, []string{"programs list <revision_id>", "files list <revision_id>"}},
+	{"programs list", "GET", "/revisions/:rid/programs", "List programs for revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, []string{"programs get <id>", "releases list <program_id>"}},
+	{"programs create", "POST", "/revisions/:rid/programs", "Create program", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"name", "string", true, "Program name"}, {"build_cmd", "string", true, "Build command template"}}, nil, []string{"releases create <program_id> <version>", "stations create ..."}},
+	{"programs get", "GET", "/programs/:id", "Get program detail", []paramSchema{{"id", "uuid", true, "Program ID"}}, nil, []string{"releases list <program_id>", "releases latest <program_id>"}},
+	{"releases list", "GET", "/programs/:pid/releases", "List releases for program", []paramSchema{{"program_id", "uuid", true, "Program ID"}}, nil, []string{"releases create <program_id> <version>", "releases latest <program_id>"}},
+	{"releases create", "POST", "/programs/:pid/releases", "Create release (draft)", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"version", "string", true, "Semver version (e.g. v1.0.0)"}}, nil, []string{"releases update <id> status=published", "stations build <station_id> <target>"}},
 	{"releases get", "GET", "/releases/:id", "Get release detail", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, []string{"releases update <id> status=published"}},
 	{"releases update", "PATCH", "/releases/:id", "Update release", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, []string{"stations build <station_id> <target>"}},
 	{"releases delete", "DELETE", "/releases/:id", "Delete release", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, nil},
-	{"releases latest", "GET", "/phases/:pid/releases/latest", "Get latest published release", []paramSchema{{"phase_id", "uuid", true, "Phase ID"}}, nil, []string{"stations build <station_id> <target>"}},
+	{"releases latest", "GET", "/programs/:pid/releases/latest", "Get latest published release", []paramSchema{{"program_id", "uuid", true, "Program ID"}}, nil, []string{"stations build <station_id> <target>"}},
 	{"stations list", "GET", "/stations", "List all stations", nil, nil, []string{"stations get <id>"}},
-	{"stations create", "POST", "/stations", "Create station", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"revision_id", "uuid", true, "Revision ID"}, {"phase_id", "uuid", true, "Phase ID"}, {"location", "string", true, "Physical location"}, {"operator", "string", true, "Operator name"}}, nil, []string{"stations build <id> <target>", "station-access grant <id> <org_id>"}},
+	{"stations create", "POST", "/stations", "Create station", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"revision_id", "uuid", true, "Revision ID"}, {"program_id", "uuid", true, "Program ID"}, {"location", "string", true, "Physical location"}, {"operator", "string", true, "Operator name"}}, nil, []string{"stations build <id> <target>", "station-access grant <id> <org_id>"}},
 	{"stations get", "GET", "/stations/:id", "Get station detail", []paramSchema{{"id", "uuid", true, "Station ID"}}, nil, []string{"stations build <id> <target>", "stations download <id> <target>", "station-access list <id>", "runs list --station <id>"}},
 	{"stations build", "POST", "/stations/:id/build/:target", "Build firmware", []paramSchema{{"id", "uuid", true, "Station ID"}, {"target", "string", false, "Build target (default: linux-amd64, or 'all')"}}, nil, []string{"stations download <id> <target>"}},
 	{"stations download", "GET", "/stations/:id/download/:target", "Download built binary (zip)", []paramSchema{{"id", "uuid", true, "Station ID"}, {"target", "string", false, "Build target (default: auto-detect from OS)"}}, nil, nil},
@@ -598,7 +728,7 @@ func stripFlags(args []string) []string {
 			skip = false
 			continue
 		}
-		if a == "--url" || a == "--token" || a == "--station" || a == "--verdict" {
+		if a == "--url" || a == "--token" || a == "--org" || a == "--station" || a == "--verdict" {
 			skip = true
 			continue
 		}

@@ -68,7 +68,7 @@ func dispatch(c *client, cmd string, args []string) error {
 			return fmt.Errorf("unknown subcommand: revisions %s", args[0])
 		}
 
-	case "phases", "ph":
+	case "programs", "phases", "ph":
 		if len(args) == 0 {
 			return fmt.Errorf("subcommand required: list, create, get, update, delete")
 		}
@@ -84,7 +84,7 @@ func dispatch(c *client, cmd string, args []string) error {
 		case "delete", "rm":
 			return cmdPhaseDelete(c, args[1:])
 		default:
-			return fmt.Errorf("unknown subcommand: phases %s", args[0])
+			return fmt.Errorf("unknown subcommand: programs %s", args[0])
 		}
 
 	case "files":
@@ -405,7 +405,7 @@ func cmdRevisionCreate(c *client, args []string) error {
 		return err
 	}
 	c.printResult(data,
-		"anandfactory phases create <revision_id> <name> <build_cmd>",
+		"anandfactory programs create <revision_id> <name> <build_cmd>",
 		"anandfactory files upload <revision_id> <category> <file>",
 	)
 	return nil
@@ -421,7 +421,7 @@ func cmdRevisionGet(c *client, args []string) error {
 		return err
 	}
 	c.printResult(data,
-		fmt.Sprintf("anandfactory phases list %s", id),
+		fmt.Sprintf("anandfactory programs list %s", id),
 		fmt.Sprintf("anandfactory files list %s", id),
 	)
 	return nil
@@ -476,9 +476,9 @@ func cmdRevisionDelete(c *client, args []string) error {
 func cmdPhaseList(c *client, args []string) error {
 	revID, err := needArg(args, 0, "revision ID")
 	if err != nil {
-		return fmt.Errorf("usage: phases list <revision_id>")
+		return fmt.Errorf("usage: programs list <revision_id>")
 	}
-	data, err := c.get("/revisions/" + revID + "/phases")
+	data, err := c.get("/revisions/" + revID + "/programs")
 	if err != nil {
 		return err
 	}
@@ -488,7 +488,7 @@ func cmdPhaseList(c *client, args []string) error {
 
 func cmdPhaseCreate(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: phases create <revision_id> <name> <build_cmd> [key=value ...]\n  keys: source_dir, repo_url, repo_ref, sort_order")
+		return fmt.Errorf("usage: programs create <revision_id> <name> <build_cmd> [key=value ...]\n  keys: source_dir, repo_url, repo_ref, sort_order")
 	}
 	body := map[string]any{
 		"name":      args[1],
@@ -508,7 +508,7 @@ func cmdPhaseCreate(c *client, args []string) error {
 			body["sort_order"] = order
 		}
 	}
-	data, err := c.post("/revisions/"+args[0]+"/phases", body)
+	data, err := c.post("/revisions/"+args[0]+"/programs", body)
 	if err != nil {
 		return err
 	}
@@ -517,11 +517,11 @@ func cmdPhaseCreate(c *client, args []string) error {
 }
 
 func cmdPhaseGet(c *client, args []string) error {
-	id, err := needArg(args, 0, "phase ID")
+	id, err := needArg(args, 0, "program ID")
 	if err != nil {
-		return fmt.Errorf("usage: phases get <phase_id>")
+		return fmt.Errorf("usage: programs get <program_id>")
 	}
-	data, err := c.get("/phases/" + id)
+	data, err := c.get("/programs/" + id)
 	if err != nil {
 		return err
 	}
@@ -530,9 +530,9 @@ func cmdPhaseGet(c *client, args []string) error {
 }
 
 func cmdPhaseUpdate(c *client, args []string) error {
-	id, err := needArg(args, 0, "phase ID")
+	id, err := needArg(args, 0, "program ID")
 	if err != nil {
-		return fmt.Errorf("usage: phases update <phase_id> [name=<val>] [source_dir=<val>] [build_cmd=<val>] [repo_url=<val>] [repo_ref=<val>] [sort_order=<val>]")
+		return fmt.Errorf("usage: programs update <program_id> [name=<val>] [source_dir=<val>] [build_cmd=<val>] [repo_url=<val>] [repo_ref=<val>] [sort_order=<val>]")
 	}
 	updates := map[string]any{}
 	for _, arg := range args[1:] {
@@ -553,7 +553,7 @@ func cmdPhaseUpdate(c *client, args []string) error {
 	if len(updates) == 0 {
 		return fmt.Errorf("no fields to update")
 	}
-	data, err := c.put("/phases/"+id, updates)
+	data, err := c.put("/programs/"+id, updates)
 	if err != nil {
 		return err
 	}
@@ -562,11 +562,11 @@ func cmdPhaseUpdate(c *client, args []string) error {
 }
 
 func cmdPhaseDelete(c *client, args []string) error {
-	id, err := needArg(args, 0, "phase ID")
+	id, err := needArg(args, 0, "program ID")
 	if err != nil {
-		return fmt.Errorf("usage: phases delete <phase_id>")
+		return fmt.Errorf("usage: programs delete <program_id>")
 	}
-	data, err := c.del("/phases/" + id)
+	data, err := c.del("/programs/" + id)
 	if err != nil {
 		return err
 	}
@@ -640,12 +640,12 @@ func cmdStationList(c *client) error {
 
 func cmdStationCreate(c *client, args []string) error {
 	if len(args) < 5 {
-		return fmt.Errorf("usage: stations create <product_id> <revision_id> <phase_id> <location> <operator>")
+		return fmt.Errorf("usage: stations create <product_id> <revision_id> <program_id> <location> <operator>")
 	}
 	data, err := c.post("/stations", map[string]string{
 		"product_id":  args[0],
 		"revision_id": args[1],
-		"phase_id":    args[2],
+		"program_id":  args[2],
 		"location":    args[3],
 		"operator":    args[4],
 	})
@@ -813,11 +813,11 @@ func cmdFirmwareRuns(c *client, args []string) error {
 // --- Releases ---
 
 func cmdReleaseList(c *client, args []string) error {
-	phaseID, err := needArg(args, 0, "phase ID")
+	phaseID, err := needArg(args, 0, "program ID")
 	if err != nil {
-		return fmt.Errorf("usage: releases list <phase_id>")
+		return fmt.Errorf("usage: releases list <program_id>")
 	}
-	data, err := c.get("/phases/" + phaseID + "/releases")
+	data, err := c.get("/programs/" + phaseID + "/releases")
 	if err != nil {
 		return err
 	}
@@ -827,7 +827,7 @@ func cmdReleaseList(c *client, args []string) error {
 
 func cmdReleaseCreate(c *client, args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: releases create <phase_id> <version> [notes=<text>] [build_ref=<ref>] [status=draft|published]")
+		return fmt.Errorf("usage: releases create <program_id> <version> [notes=<text>] [build_ref=<ref>] [status=draft|published]")
 	}
 	body := map[string]string{
 		"version": args[1],
@@ -841,7 +841,7 @@ func cmdReleaseCreate(c *client, args []string) error {
 			}
 		}
 	}
-	data, err := c.post("/phases/"+args[0]+"/releases", body)
+	data, err := c.post("/programs/"+args[0]+"/releases", body)
 	if err != nil {
 		return err
 	}
@@ -905,11 +905,11 @@ func cmdReleaseDelete(c *client, args []string) error {
 }
 
 func cmdReleaseLatest(c *client, args []string) error {
-	phaseID, err := needArg(args, 0, "phase ID")
+	phaseID, err := needArg(args, 0, "program ID")
 	if err != nil {
-		return fmt.Errorf("usage: releases latest <phase_id>")
+		return fmt.Errorf("usage: releases latest <program_id>")
 	}
-	data, err := c.get("/phases/" + phaseID + "/releases/latest")
+	data, err := c.get("/programs/" + phaseID + "/releases/latest")
 	if err != nil {
 		return err
 	}
