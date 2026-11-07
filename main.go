@@ -132,7 +132,7 @@ Commands:
   stations get <id>           Get station detail
   stations update <id> ...    Update a station
   stations delete <id>        Delete a station
-  stations build <id> <t>     Build firmware (target or "all")
+  stations build <id> <t>     Build program (target or "all")
   stations download <id> <t>  Download built binary
   stations build-config <id>  Get build config (for CLI builds)
 
@@ -143,9 +143,9 @@ Commands:
   runs list [--station <id>]  List test runs
   runs get <sid> <rid>        Get test run detail
 
-  firmware list               List firmware
-  firmware get <id>           Get firmware detail
-  firmware runs <id>          List test runs for firmware
+  program-releases list       List program releases
+  program-releases get <id>   Get program release detail
+  program-releases runs <id>  List test runs for a release
 
   orgs list                   List organizations
   orgs create <name>          Create an organization
@@ -677,13 +677,13 @@ var commandRegistry = []cmdDef{
 	{"stations list", "GET", "/stations", "List all stations", nil, nil, []string{"stations get <id>"}},
 	{"stations create", "POST", "/stations", "Create station", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"revision_id", "uuid", true, "Revision ID"}, {"program_id", "uuid", true, "Program ID"}, {"location", "string", true, "Physical location"}, {"operator", "string", true, "Operator name"}}, nil, []string{"stations build <id> <target>", "station-access grant <id> <org_id>"}},
 	{"stations get", "GET", "/stations/:id", "Get station detail", []paramSchema{{"id", "uuid", true, "Station ID"}}, nil, []string{"stations build <id> <target>", "stations download <id> <target>", "station-access list <id>", "runs list --station <id>"}},
-	{"stations build", "POST", "/stations/:id/build/:target", "Build firmware", []paramSchema{{"id", "uuid", true, "Station ID"}, {"target", "string", false, "Build target (default: linux-amd64, or 'all')"}}, nil, []string{"stations download <id> <target>"}},
+	{"stations build", "POST", "/stations/:id/build/:target", "Build program", []paramSchema{{"id", "uuid", true, "Station ID"}, {"target", "string", false, "Build target (default: linux-amd64, or 'all')"}}, nil, []string{"stations download <id> <target>"}},
 	{"stations download", "GET", "/stations/:id/download/:target", "Download built binary (zip)", []paramSchema{{"id", "uuid", true, "Station ID"}, {"target", "string", false, "Build target (default: auto-detect from OS)"}}, nil, nil},
 	{"stations build-config", "GET", "/stations/:id/build-config", "Get build config for CLI-side builds", []paramSchema{{"id", "uuid", true, "Station ID"}}, nil, nil},
 	{"runs list", "GET", "/runs", "List test runs", nil, []paramSchema{{"--station", "uuid", false, "Filter by station ID"}}, []string{"runs get <station_id> <run_id>"}},
-	{"firmware list", "GET", "/firmware", "List firmware", nil, nil, []string{"firmware get <id>", "firmware runs <id>"}},
-	{"firmware get", "GET", "/firmware/:id", "Get firmware detail", []paramSchema{{"id", "uuid", true, "Firmware ID"}}, nil, []string{"firmware runs <id>"}},
-	{"firmware runs", "GET", "/firmware/:id/runs", "List test runs for firmware", []paramSchema{{"id", "uuid", true, "Firmware ID"}}, []paramSchema{{"--verdict", "string", false, "Filter: PASS or FAIL"}}, nil},
+	{"program-releases list", "GET", "/program-releases", "List program releases", nil, nil, []string{"program-releases get <id>", "program-releases runs <id>"}},
+	{"program-releases get", "GET", "/program-releases/:id", "Get program release detail", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, []string{"program-releases runs <id>"}},
+	{"program-releases runs", "GET", "/program-releases/:id/runs", "List test runs for a release", []paramSchema{{"id", "uuid", true, "Release ID"}}, []paramSchema{{"--verdict", "string", false, "Filter: PASS or FAIL"}}, nil},
 	{"orgs list", "GET", "/orgs", "List organizations", nil, nil, []string{"orgs get <id>"}},
 	{"orgs create", "POST", "/orgs", "Create organization", []paramSchema{{"name", "string", true, "Org name"}}, nil, []string{"access grant <product_id> <org_id>", "stations create ..."}},
 	{"orgs get", "GET", "/orgs/:id", "Get org detail", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},

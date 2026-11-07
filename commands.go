@@ -176,19 +176,19 @@ func dispatch(c *client, cmd string, args []string) error {
 			return fmt.Errorf("unknown subcommand: runs %s", args[0])
 		}
 
-	case "firmware", "fw":
+	case "program-releases", "pr":
 		if len(args) == 0 {
 			return fmt.Errorf("subcommand required: list, get, runs")
 		}
 		switch args[0] {
 		case "list", "ls":
-			return cmdFirmwareList(c)
+			return cmdProgramReleaseList(c)
 		case "get":
-			return cmdFirmwareGet(c, args[1:])
+			return cmdProgramReleaseGet(c, args[1:])
 		case "runs":
-			return cmdFirmwareRuns(c, args[1:])
+			return cmdProgramReleaseRuns(c, args[1:])
 		default:
-			return fmt.Errorf("unknown subcommand: firmware %s", args[0])
+			return fmt.Errorf("unknown subcommand: program-releases %s", args[0])
 		}
 
 	case "orgs":
@@ -768,10 +768,10 @@ func cmdStationDownload(c *client, args []string) error {
 	return c.downloadFile("/stations/"+id+"/download/"+target, destPath)
 }
 
-// --- Firmware ---
+// --- Program Releases ---
 
-func cmdFirmwareList(c *client) error {
-	data, err := c.get("/firmware")
+func cmdProgramReleaseList(c *client) error {
+	data, err := c.get("/program-releases")
 	if err != nil {
 		return err
 	}
@@ -779,12 +779,12 @@ func cmdFirmwareList(c *client) error {
 	return nil
 }
 
-func cmdFirmwareGet(c *client, args []string) error {
-	id, err := needArg(args, 0, "firmware ID")
+func cmdProgramReleaseGet(c *client, args []string) error {
+	id, err := needArg(args, 0, "release ID")
 	if err != nil {
-		return fmt.Errorf("usage: firmware get <firmware_id>")
+		return fmt.Errorf("usage: program-releases get <id>")
 	}
-	data, err := c.get("/firmware/" + id)
+	data, err := c.get("/program-releases/" + id)
 	if err != nil {
 		return err
 	}
@@ -792,12 +792,12 @@ func cmdFirmwareGet(c *client, args []string) error {
 	return nil
 }
 
-func cmdFirmwareRuns(c *client, args []string) error {
-	id, err := needArg(args, 0, "firmware ID")
+func cmdProgramReleaseRuns(c *client, args []string) error {
+	id, err := needArg(args, 0, "release ID")
 	if err != nil {
-		return fmt.Errorf("usage: firmware runs <firmware_id> [--verdict PASS|FAIL]")
+		return fmt.Errorf("usage: program-releases runs <id> [--verdict PASS|FAIL]")
 	}
-	path := "/firmware/" + id + "/runs"
+	path := "/program-releases/" + id + "/runs"
 	verdict := flagVal(os.Args, "--verdict")
 	if verdict != "" {
 		path += "?verdict=" + verdict
