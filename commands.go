@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -125,7 +126,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "stations", "st":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, get, update, delete, build, download, build-config")
+			return fmt.Errorf("subcommand required: list, create, get, update, delete, assign, unassign, build, download, build-config")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -138,6 +139,10 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdStationUpdate(c, args[1:])
 		case "delete", "rm":
 			return cmdStationDelete(c, args[1:])
+		case "assign":
+			return cmdStationAssign(c, args[1:])
+		case "unassign":
+			return cmdStationUnassign(c, args[1:])
 		case "build":
 			return cmdStationBuild(c, args[1:])
 		case "download", "dl":
@@ -405,7 +410,7 @@ func cmdRevisionCreate(c *client, args []string) error {
 		return err
 	}
 	c.printResult(data,
-		"anandfactory programs create <revision_id> <name> <build_cmd>",
+		"anandfactory programs create <product_id> <name> <build_cmd>",
 		"anandfactory files upload <revision_id> <category> <file>",
 	)
 	return nil
@@ -421,7 +426,6 @@ func cmdRevisionGet(c *client, args []string) error {
 		return err
 	}
 	c.printResult(data,
-		fmt.Sprintf("anandfactory programs list %s", id),
 		fmt.Sprintf("anandfactory files list %s", id),
 	)
 	return nil
@@ -474,11 +478,11 @@ func cmdRevisionDelete(c *client, args []string) error {
 // --- Phases ---
 
 func cmdPhaseList(c *client, args []string) error {
-	revID, err := needArg(args, 0, "revision ID")
+	id, err := needArg(args, 0, "product ID")
 	if err != nil {
-		return fmt.Errorf("usage: programs list <revision_id>")
+		return fmt.Errorf("usage: programs list <product_id>")
 	}
-	data, err := c.get("/revisions/" + revID + "/programs")
+	data, err := c.get("/products/" + id + "/programs")
 	if err != nil {
 		return err
 	}
@@ -488,7 +492,7 @@ func cmdPhaseList(c *client, args []string) error {
 
 func cmdPhaseCreate(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: programs create <revision_id> <name> <build_cmd> [key=value ...]\n  keys: source_dir, repo_url, repo_ref, sort_order")
+		return fmt.Errorf("usage: programs create <product_id> <name> <build_cmd> [key=value ...]\n  keys: source_dir, repo_url, repo_ref, sort_order")
 	}
 	body := map[string]any{
 		"name":      args[1],
@@ -508,7 +512,7 @@ func cmdPhaseCreate(c *client, args []string) error {
 			body["sort_order"] = order
 		}
 	}
-	data, err := c.post("/revisions/"+args[0]+"/programs", body)
+	data, err := c.post("/products/"+args[0]+"/programs", body)
 	if err != nil {
 		return err
 	}
@@ -639,20 +643,43 @@ func cmdStationList(c *client) error {
 }
 
 func cmdStationCreate(c *client, args []string) error {
-	if len(args) < 5 {
-		return fmt.Errorf("usage: stations create <product_id> <revision_id> <program_id> <location> <operator>")
+	if len(args) < 2 {
+		return fmt.Errorf("usage: stations create <location> <operator> [--product <id>] [--revision <id>] [--program <id>]")
 	}
 	data, err := c.post("/stations", map[string]string{
-		"product_id":  args[0],
-		"revision_id": args[1],
-		"program_id":  args[2],
-		"location":    args[3],
-		"operator":    args[4],
+		"location": args[0],
+		"operator": args[1],
 	})
 	if err != nil {
 		return err
 	}
+
+	var resp map[string]any
+	_ = json.Unmarshal(data, &resp)
+	stationID := jsonStr(resp, "id")
+	productID := flagVal(os.Args, "--product")
+	revisionID := flagVal(os.Args, "--revision")
+	programID := flagVal(os.Args, "--program")
+	if stationID != "" {
+		if productID != "" {
+			if _, err := c.post("/stations/"+stationID+"/products/"+productID, nil); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: assign product failed: %v\n", err)
+			}
+		}
+		if revisionID != "" {
+			if _, err := c.post("/stations/"+stationID+"/revisions/"+revisionID, nil); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: assign revision failed: %v\n", err)
+			}
+		}
+		if programID != "" {
+			if _, err := c.post("/stations/"+stationID+"/programs/"+programID, nil); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: assign program failed: %v\n", err)
+			}
+		}
+	}
+
 	c.printResult(data,
+		"anandfactory stations assign <station_id> product <product_id>",
 		"anandfactory stations build <station_id> <target>",
 		"anandfactory station-access grant <station_id> <org_id>",
 	)
@@ -722,18 +749,83 @@ func cmdStationDelete(c *client, args []string) error {
 	return nil
 }
 
+func cmdStationAssign(c *client, args []string) error {
+	if len(args) < 3 {
+		return fmt.Errorf("usage: stations assign <station_id> <product|revision|program> <id>")
+	}
+	stationID, kind, targetID := args[0], args[1], args[2]
+	switch kind {
+	case "product":
+		data, err := c.post("/stations/"+stationID+"/products/"+targetID, nil)
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+	case "revision":
+		data, err := c.post("/stations/"+stationID+"/revisions/"+targetID, nil)
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+	case "program":
+		data, err := c.post("/stations/"+stationID+"/programs/"+targetID, nil)
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+	default:
+		return fmt.Errorf("unknown type: %s (valid: product, revision, program)", kind)
+	}
+	return nil
+}
+
+func cmdStationUnassign(c *client, args []string) error {
+	if len(args) < 3 {
+		return fmt.Errorf("usage: stations unassign <station_id> <product|revision|program> <id>")
+	}
+	stationID, kind, targetID := args[0], args[1], args[2]
+	switch kind {
+	case "product":
+		data, err := c.del("/stations/" + stationID + "/products/" + targetID)
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+	case "revision":
+		data, err := c.del("/stations/" + stationID + "/revisions/" + targetID)
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+	case "program":
+		data, err := c.del("/stations/" + stationID + "/programs/" + targetID)
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+	default:
+		return fmt.Errorf("unknown type: %s (valid: product, revision, program)", kind)
+	}
+	return nil
+}
+
 func cmdStationBuild(c *client, args []string) error {
 	id, err := needArg(args, 0, "station ID")
 	if err != nil {
-		return fmt.Errorf("usage: stations build <station_id> <target>\n  targets: linux-amd64, linux-arm64, windows-386, windows-amd64, windows-arm64, darwin-amd64, darwin-arm64, all")
+		return fmt.Errorf("usage: stations build <station_id> <target> [--program <id>]\n  targets: linux-amd64, linux-arm64, windows-386, windows-amd64, windows-arm64, darwin-amd64, darwin-arm64, all")
 	}
 	target := "linux-amd64"
 	if len(args) > 1 {
 		target = args[1]
 	}
+	programID := flagVal(os.Args, "--program")
+	qs := ""
+	if programID != "" {
+		qs = "?program_id=" + programID
+	}
 	bc := []string{fmt.Sprintf("anandfactory stations download %s %s", id, target)}
 	if target == "all" {
-		data, err := c.post("/stations/"+id+"/build?target=all", nil)
+		data, err := c.post("/stations/"+id+"/build?target=all"+strings.TrimPrefix(qs, "?"), nil)
 		if err != nil {
 			return err
 		}
@@ -743,7 +835,7 @@ func cmdStationBuild(c *client, args []string) error {
 		)
 		return nil
 	}
-	data, err := c.post("/stations/"+id+"/build/"+target, nil)
+	data, err := c.post("/stations/"+id+"/build/"+target+qs, nil)
 	if err != nil {
 		return err
 	}
@@ -754,7 +846,7 @@ func cmdStationBuild(c *client, args []string) error {
 func cmdStationDownload(c *client, args []string) error {
 	id, err := needArg(args, 0, "station ID")
 	if err != nil {
-		return fmt.Errorf("usage: stations download <station_id> [target] [output_path]")
+		return fmt.Errorf("usage: stations download <station_id> [target] [output_path] [--program <id>]")
 	}
 	target := "linux-amd64"
 	if len(args) > 1 {
@@ -764,8 +856,13 @@ func cmdStationDownload(c *client, args []string) error {
 	if len(args) > 2 {
 		destPath = args[2]
 	}
+	path := "/stations/" + id + "/download/" + target
+	programID := flagVal(os.Args, "--program")
+	if programID != "" {
+		path += "?program_id=" + programID
+	}
 
-	return c.downloadFile("/stations/"+id+"/download/"+target, destPath)
+	return c.downloadFile(path, destPath)
 }
 
 // --- Program Releases ---

@@ -752,7 +752,7 @@ func stripFlags(args []string) []string {
 			skip = false
 			continue
 		}
-		if a == "--url" || a == "--token" || a == "--org" || a == "--station" || a == "--verdict" {
+		if a == "--url" || a == "--token" || a == "--org" || a == "--station" || a == "--verdict" || a == "--product" || a == "--revision" || a == "--program" {
 			skip = true
 			continue
 		}
@@ -765,4 +765,13 @@ func stripFlags(args []string) []string {
 		result = append(result, a)
 	}
 	return result
+}
+
+func jsonStr(data map[string]any, key string) string {
+	if v, ok := data[key]; ok {
+		if s, ok := v.(string); ok {
+			return s
+		}
+	}
+	return ""
 }
