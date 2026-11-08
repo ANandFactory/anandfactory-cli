@@ -444,14 +444,14 @@ func cmdRevisionUpdate(c *client, args []string) error {
 			return fmt.Errorf("invalid field: %s (use field=value)", a)
 		}
 		switch parts[0] {
-		case "name", "source_dir", "build_cmd":
+		case "name", "build_cmd":
 			updates[parts[0]] = parts[1]
 		default:
-			return fmt.Errorf("unknown field: %s (valid: name, source_dir, build_cmd)", parts[0])
+			return fmt.Errorf("unknown field: %s (valid: name, build_cmd)", parts[0])
 		}
 	}
 	if len(updates) == 0 {
-		return fmt.Errorf("usage: revisions update <revision_id> name=<val> source_dir=<val> build_cmd=<val>")
+		return fmt.Errorf("usage: revisions update <revision_id> name=<val> build_cmd=<val>")
 	}
 
 	data, err := c.put("/revisions/"+id, updates)
@@ -492,7 +492,7 @@ func cmdPhaseList(c *client, args []string) error {
 
 func cmdPhaseCreate(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: programs create <product_id> <name> <build_cmd> [key=value ...]\n  keys: source_dir, repo_url, repo_ref, sort_order")
+		return fmt.Errorf("usage: programs create <product_id> <name> <build_cmd> [key=value ...]\n  keys: repo_url, repo_ref")
 	}
 	body := map[string]any{
 		"name":      args[1],
@@ -504,12 +504,8 @@ func cmdPhaseCreate(c *client, args []string) error {
 			continue
 		}
 		switch parts[0] {
-		case "source_dir", "repo_url", "repo_ref":
+		case "repo_url", "repo_ref":
 			body[parts[0]] = parts[1]
-		case "sort_order":
-			order := 0
-			fmt.Sscanf(parts[1], "%d", &order)
-			body["sort_order"] = order
 		}
 	}
 	data, err := c.post("/products/"+args[0]+"/programs", body)
@@ -536,7 +532,7 @@ func cmdPhaseGet(c *client, args []string) error {
 func cmdPhaseUpdate(c *client, args []string) error {
 	id, err := needArg(args, 0, "program ID")
 	if err != nil {
-		return fmt.Errorf("usage: programs update <program_id> [name=<val>] [source_dir=<val>] [build_cmd=<val>] [repo_url=<val>] [repo_ref=<val>] [sort_order=<val>]")
+		return fmt.Errorf("usage: programs update <program_id> [name=<val>] [build_cmd=<val>] [repo_url=<val>] [repo_ref=<val>]")
 	}
 	updates := map[string]any{}
 	for _, arg := range args[1:] {
@@ -546,12 +542,8 @@ func cmdPhaseUpdate(c *client, args []string) error {
 		}
 		key, val := parts[0], parts[1]
 		switch key {
-		case "name", "source_dir", "build_cmd", "repo_url", "repo_ref":
+		case "name", "build_cmd", "repo_url", "repo_ref":
 			updates[key] = val
-		case "sort_order":
-			order := 0
-			fmt.Sscanf(val, "%d", &order)
-			updates[key] = order
 		}
 	}
 	if len(updates) == 0 {
