@@ -594,9 +594,9 @@ func cmdFileUpload(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: files upload <revision_id> <category> <file_path>")
 	}
-	category, err := needArg(args, 1, "category (design|manufacturing)")
+	category, err := needArg(args, 1, "category (design|manufacturing|bom|mechanical|firmware|packaging)")
 	if err != nil {
-		return fmt.Errorf("usage: files upload <revision_id> <category> <file_path>")
+		return fmt.Errorf("usage: files upload <revision_id> <category> <file_path>\n  categories: design, manufacturing, bom, mechanical, firmware, packaging")
 	}
 	filePath, err := needArg(args, 2, "file path")
 	if err != nil {
