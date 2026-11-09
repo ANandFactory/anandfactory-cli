@@ -270,6 +270,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdDeviceEvents(c, args[1:])
 		case "update":
 			return cmdDeviceUpdate(c, args[1:])
+		case "hardware-schema", "hw-schema":
+			return cmdDeviceHardwareSchema(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: devices %s", args[0])
 		}
@@ -366,13 +368,30 @@ func cmdProductGet(c *client, args []string) error {
 func cmdProductUpdate(c *client, args []string) error {
 	id, err := needArg(args, 0, "product ID")
 	if err != nil {
-		return fmt.Errorf("usage: products update <product_id> <name>")
+		return fmt.Errorf("usage: products update <product_id> [name=<val>] [serial_prefix=<val>] [hardware_id_schema=<json>]")
 	}
-	name, err := needArg(args, 1, "new name")
-	if err != nil {
-		return fmt.Errorf("usage: products update <product_id> <name>")
+	updates := map[string]any{}
+	for _, arg := range args[1:] {
+		k, v, ok := strings.Cut(arg, "=")
+		if !ok {
+			updates["name"] = arg
+			continue
+		}
+		switch k {
+		case "name", "serial_prefix":
+			updates[k] = v
+		case "hardware_id_schema":
+			var schema json.RawMessage
+			if err := json.Unmarshal([]byte(v), &schema); err != nil {
+				return fmt.Errorf("hardware_id_schema must be valid JSON: %w", err)
+			}
+			updates[k] = schema
+		}
 	}
-	data, err := c.put("/products/"+id, map[string]string{"name": name})
+	if len(updates) == 0 {
+		return fmt.Errorf("no fields to update")
+	}
+	data, err := c.put("/products/"+id, updates)
 	if err != nil {
 		return err
 	}
@@ -1631,6 +1650,19 @@ func cmdDeviceUpdate(c *client, args []string) error {
 		body["program_id"] = args[3]
 	}
 	data, err := c.patch("/devices/"+args[0], body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdDeviceHardwareSchema(c *client, args []string) error {
+	id, err := needArg(args, 0, "product ID")
+	if err != nil {
+		return fmt.Errorf("usage: devices hardware-schema <product_id>")
+	}
+	data, err := c.get("/products/" + id + "/hardware-id-schema")
 	if err != nil {
 		return err
 	}

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const cliVersion = "0.5.0"
+const cliVersion = "0.6.0"
 
 type client struct {
 	baseURL    string
@@ -96,7 +96,7 @@ Commands:
   products list          List products
   products create        Create a product
   products get <id>      Get product detail
-  products update <id>   Update a product
+  products update <id>   Update a product (name=, serial_prefix=, hardware_id_schema=)
   products delete <id>   Delete a product
   products logo <id> <f> Upload product logo
 
@@ -167,6 +167,16 @@ Commands:
   orgs get <id>               Get organization detail
   orgs regen <id>             Regenerate org token
   orgs delete <id>            Delete an organization
+
+  devices list [--product <id>]                 List devices
+  devices provision <pid> <persistent_id> ...  Provision a device
+  devices get <id>                             Get device detail
+  devices lookup <persistent_id> <product_id>  Lookup by persistent ID
+  devices lookup serial=<serial>               Lookup by serial
+  devices lookup code=<activation_code>        Lookup by activation code
+  devices events <id>                          List device lifecycle events
+  devices update <id> <status>                 Update device status
+  devices hardware-schema <product_id>         Get hardware ID schema
 
   roles list                  List RBAC roles
   roles get <id>              Get role detail
@@ -866,6 +876,29 @@ var commandRegistry = []cmdDef{
 	{"orgs create", "POST", "/orgs", "Create organization", []paramSchema{{"name", "string", true, "Org name"}}, nil, []string{"access grant <product_id> <org_id>", "stations create ..."}},
 	{"orgs get", "GET", "/orgs/:id", "Get org detail", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
 	{"orgs regen", "POST", "/orgs/:id/regen", "Regenerate org token", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
+	{"orgs delete", "DELETE", "/orgs/:id", "Delete organization", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
+	{"roles list", "GET", "/roles", "List RBAC roles", nil, nil, []string{"roles get <id>"}},
+	{"roles get", "GET", "/roles/:id", "Get role detail", []paramSchema{{"id", "uuid", true, "Role ID"}}, nil, nil},
+	{"files list", "GET", "/revisions/:rid/files", "List revision files", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, []string{"files upload <revision_id> <category> <file>", "files download <id>"}},
+	{"files upload", "POST", "/revisions/:rid/files", "Upload file to revision (upserts on same name+category)", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"category", "string", true, "File category"}, {"file", "path", true, "Local file path"}}, nil, nil},
+	{"files download", "GET", "/revision-files/:id/download", "Download revision file", []paramSchema{{"id", "uuid", true, "File ID"}, {"path", "path", false, "Destination path"}}, nil, nil},
+	{"files delete", "DELETE", "/revision-files/:id", "Delete revision file", []paramSchema{{"id", "uuid", true, "File ID"}}, nil, nil},
+	{"revision-programs list", "GET", "/revisions/:rid/programs", "List programs assigned to revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, nil},
+	{"revision-programs assign", "POST", "/revisions/:rid/programs/:pid", "Assign program to revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"program_id", "uuid", true, "Program ID"}}, nil, nil},
+	{"revision-programs unassign", "DELETE", "/revisions/:rid/programs/:pid", "Unassign program from revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"program_id", "uuid", true, "Program ID"}}, nil, nil},
+	{"patches list", "GET", "/programs/:pid/patches", "List patch sets for program", []paramSchema{{"program_id", "uuid", true, "Program ID"}}, nil, nil},
+	{"patches create", "POST", "/programs/:pid/patches", "Create patch set", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"files", "path[]", true, "Patch files"}}, nil, nil},
+	{"patches download", "GET", "/programs/:pid/patches/download", "Download latest patch set", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"path", "path", false, "Destination path"}}, nil, nil},
+	{"station-access list", "GET", "/stations/:sid/access", "List station access grants", []paramSchema{{"station_id", "uuid", true, "Station ID"}}, nil, nil},
+	{"station-access grant", "POST", "/stations/:sid/access", "Grant org access to station", []paramSchema{{"station_id", "uuid", true, "Station ID"}, {"org_id", "uuid", true, "Org ID"}}, nil, nil},
+	{"station-access revoke", "DELETE", "/stations/:sid/access/:oid", "Revoke station access", []paramSchema{{"station_id", "uuid", true, "Station ID"}, {"org_id", "uuid", true, "Org ID"}}, nil, nil},
+	{"devices list", "GET", "/devices", "List devices", nil, []paramSchema{{"--product", "uuid", false, "Filter by product ID"}}, []string{"devices get <id>", "devices provision <product_id> <persistent_id>"}},
+	{"devices provision", "POST", "/devices/provision", "Provision a device (returns activation code on first create)", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"persistent_id", "string", true, "Persistent ID (e.g. chip UID)"}, {"revision_id", "uuid", false, "Revision ID"}, {"station_id", "uuid", false, "Station ID"}}, nil, []string{"devices get <id>", "devices hardware-schema <product_id>"}},
+	{"devices get", "GET", "/devices/:id", "Get device detail", []paramSchema{{"id", "uuid", true, "Device ID"}}, nil, []string{"devices events <id>", "devices update <id> <status>"}},
+	{"devices lookup", "GET", "/devices/lookup", "Lookup device by persistent ID, serial, or activation code", nil, []paramSchema{{"persistent_id", "string", false, "Persistent ID"}, {"product_id", "uuid", false, "Product ID (with persistent_id)"}, {"serial", "string", false, "Serial number"}, {"activation_code", "string", false, "Activation code"}}, nil},
+	{"devices events", "GET", "/devices/:id/events", "List device lifecycle events", []paramSchema{{"id", "uuid", true, "Device ID"}}, nil, nil},
+	{"devices update", "PATCH", "/devices/:id", "Update device status", []paramSchema{{"id", "uuid", true, "Device ID"}, {"status", "string", true, "New status (provisioned|tested|flashed|qc_passed|qc_failed|shipped|retired)"}}, nil, nil},
+	{"devices hardware-schema", "GET", "/products/:id/hardware-id-schema", "Get required/optional hardware ID fields for a product", []paramSchema{{"product_id", "uuid", true, "Product ID"}}, nil, []string{"devices provision <product_id> <persistent_id> ..."}},
 }
 
 func cmdSchema(args []string) {
