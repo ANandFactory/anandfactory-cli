@@ -1576,10 +1576,18 @@ func cmdDeviceGet(c *client, args []string) error {
 
 func cmdDeviceLookup(c *client, args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: devices lookup <persistent_id> <product_id> | devices lookup serial=<serial>")
+		return fmt.Errorf("usage: devices lookup <persistent_id> <product_id> | devices lookup serial=<serial> | devices lookup code=<activation_code>")
 	}
 	if strings.HasPrefix(args[0], "serial=") {
 		data, err := c.get("/devices/lookup?serial=" + strings.TrimPrefix(args[0], "serial="))
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+	}
+	if strings.HasPrefix(args[0], "code=") {
+		data, err := c.get("/devices/lookup?activation_code=" + strings.TrimPrefix(args[0], "code="))
 		if err != nil {
 			return err
 		}
