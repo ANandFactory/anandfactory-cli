@@ -1551,18 +1551,16 @@ func cmdDeviceList(c *client, args []string) error {
 }
 
 func cmdDeviceProvision(c *client, args []string) error {
-	if len(args) < 2 {
-		return fmt.Errorf("usage: devices provision <product_id> <persistent_id> [revision_id] [station_id] [hw_key=hw_val ...]")
+	if len(args) < 3 {
+		return fmt.Errorf("usage: devices provision <product_id> <persistent_id> <station_id> [revision_id] [hw_key=hw_val ...]")
 	}
 	body := map[string]any{
 		"product_id":    args[0],
 		"persistent_id": args[1],
-	}
-	if len(args) > 2 {
-		body["revision_id"] = args[2]
+		"station_id":    args[2],
 	}
 	if len(args) > 3 {
-		body["station_id"] = args[3]
+		body["revision_id"] = args[3]
 	}
 	hwIDs := map[string]string{}
 	for _, a := range args[4:] {
