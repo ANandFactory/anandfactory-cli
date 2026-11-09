@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const cliVersion = "0.4.0"
+const cliVersion = "0.5.0"
 
 type client struct {
 	baseURL    string
@@ -116,16 +116,29 @@ Commands:
   programs update <id> ...     Update a program
   programs delete <id>         Delete a program
 
-  releases list <pid>          List releases for a program
-  releases create <pid> ...    Create a release (draft)
-  releases get <id>            Get release detail
-  releases update <id> ...     Update a release (publish, etc.)
-  releases delete <id>         Delete a release
-  releases latest <pid>        Get latest published release
+  releases list <pid>               List releases for a program
+  releases create <pid> ...         Create a release (draft)
+  releases get <id>                 Get release detail
+  releases update <id> ...          Update a release (publish, etc.)
+  releases delete <id>              Delete a release
+  releases latest <pid>             Get latest published release
+  releases upload-source <id> <f>   Upload source archive to a release
+  releases upload-binary <id> <f>   Upload binary to a release
+  releases download-source <pid>    Download release source
+  releases download-binary <pid>    Download release binary
 
   files list <rid>            List revision files
   files upload <rid> ...      Upload a file to a revision
+  files download <id> [path]  Download a revision file
   files delete <id>           Delete a revision file
+
+  revision-programs list <rid>          List programs for a revision
+  revision-programs assign <rid> <pid>  Assign program to revision
+  revision-programs unassign <rid> <pid> Unassign program from revision
+
+  patches list <pid>               List patch sets for a program
+  patches create <pid> <files...>  Create patch set with files
+  patches download <pid> [path]    Download latest patch set
 
   stations list               List stations
   stations create ...         Create a station
@@ -135,6 +148,8 @@ Commands:
   stations build <id> <t>     Build program (target or "all")
   stations download <id> <t>  Download built binary
   stations build-config <id>  Get build config (for CLI builds)
+  stations upload-build ...   Upload pre-built binary
+  stations upload-run ...     Upload test run (manifest + results)
 
   station-access list <sid>         List station access grants
   station-access grant <sid> <oid>  Grant org access to station
@@ -152,6 +167,9 @@ Commands:
   orgs get <id>               Get organization detail
   orgs regen <id>             Regenerate org token
   orgs delete <id>            Delete an organization
+
+  roles list                  List RBAC roles
+  roles get <id>              Get role detail
 
   schema [command]             Show API schema (agent self-discovery)
   version                     Show CLI version
@@ -578,6 +596,166 @@ func (c *client) uploadFile(path, fieldName, filePath, category string) ([]byte,
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data))
 	}
 
+	return data, nil
+}
+
+func (c *client) uploadPatches(path string, files []string, message, author, stationID string) ([]byte, error) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+
+	if message != "" {
+		w.WriteField("message", message)
+	}
+	if author != "" {
+		w.WriteField("author", author)
+	}
+	if stationID != "" {
+		w.WriteField("station_id", stationID)
+	}
+
+	for _, fp := range files {
+		if strings.HasPrefix(fp, "--") {
+			continue
+		}
+		file, err := os.Open(fp)
+		if err != nil {
+			return nil, fmt.Errorf("open %s: %w", fp, err)
+		}
+		part, err := w.CreateFormFile("patches", filepath.Base(fp))
+		if err != nil {
+			file.Close()
+			return nil, err
+		}
+		io.Copy(part, file)
+		file.Close()
+	}
+	w.Close()
+
+	url := c.baseURL + "/api/v1" + path
+	req, err := http.NewRequest("POST", url, &buf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("upload failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		var errResp struct{ Error string `json:"error"` }
+		if json.Unmarshal(data, &errResp) == nil && errResp.Error != "" {
+			return nil, fmt.Errorf("%s (%d)", errResp.Error, resp.StatusCode)
+		}
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data))
+	}
+	return data, nil
+}
+
+func (c *client) uploadBuild(path, filePath, target string) ([]byte, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("open file: %w", err)
+	}
+	defer file.Close()
+
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	w.WriteField("target", target)
+	part, err := w.CreateFormFile("binary", filepath.Base(filePath))
+	if err != nil {
+		return nil, err
+	}
+	io.Copy(part, file)
+	w.Close()
+
+	url := c.baseURL + "/api/v1" + path
+	req, err := http.NewRequest("POST", url, &buf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("upload failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		var errResp struct{ Error string `json:"error"` }
+		if json.Unmarshal(data, &errResp) == nil && errResp.Error != "" {
+			return nil, fmt.Errorf("%s (%d)", errResp.Error, resp.StatusCode)
+		}
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data))
+	}
+	return data, nil
+}
+
+func (c *client) uploadRun(path, manifestPath, resultsPath, reportPath string) ([]byte, error) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+
+	mf, err := os.Open(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("open manifest: %w", err)
+	}
+	part, err := w.CreateFormFile("manifest", filepath.Base(manifestPath))
+	if err != nil {
+		mf.Close()
+		return nil, err
+	}
+	io.Copy(part, mf)
+	mf.Close()
+
+	if resultsPath != "" {
+		rf, err := os.Open(resultsPath)
+		if err == nil {
+			part, _ := w.CreateFormFile("results", filepath.Base(resultsPath))
+			io.Copy(part, rf)
+			rf.Close()
+		}
+	}
+
+	if reportPath != "" {
+		rf, err := os.Open(reportPath)
+		if err == nil {
+			part, _ := w.CreateFormFile("report", filepath.Base(reportPath))
+			io.Copy(part, rf)
+			rf.Close()
+		}
+	}
+
+	w.Close()
+
+	url := c.baseURL + "/api/v1" + path
+	req, err := http.NewRequest("POST", url, &buf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("upload failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		var errResp struct{ Error string `json:"error"` }
+		if json.Unmarshal(data, &errResp) == nil && errResp.Error != "" {
+			return nil, fmt.Errorf("%s (%d)", errResp.Error, resp.StatusCode)
+		}
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data))
+	}
 	return data, nil
 }
 

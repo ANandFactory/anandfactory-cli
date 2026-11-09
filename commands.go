@@ -90,22 +90,39 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "files":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, upload, delete")
+			return fmt.Errorf("subcommand required: list, upload, download, delete")
 		}
 		switch args[0] {
 		case "list", "ls":
 			return cmdFileList(c, args[1:])
 		case "upload":
 			return cmdFileUpload(c, args[1:])
+		case "download", "dl":
+			return cmdFileDownload(c, args[1:])
 		case "delete", "rm":
 			return cmdFileDelete(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: files %s", args[0])
 		}
 
+	case "revision-programs", "rp":
+		if len(args) == 0 {
+			return fmt.Errorf("subcommand required: list, assign, unassign")
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdRevisionProgramList(c, args[1:])
+		case "assign":
+			return cmdRevisionProgramAssign(c, args[1:])
+		case "unassign":
+			return cmdRevisionProgramUnassign(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: revision-programs %s", args[0])
+		}
+
 	case "releases", "rel":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, get, update, delete, latest")
+			return fmt.Errorf("subcommand required: list, create, get, update, delete, latest, upload-source, upload-binary, download-source, download-binary")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -120,13 +137,21 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdReleaseDelete(c, args[1:])
 		case "latest":
 			return cmdReleaseLatest(c, args[1:])
+		case "upload-source":
+			return cmdReleaseUploadSource(c, args[1:])
+		case "upload-binary":
+			return cmdReleaseUploadBinary(c, args[1:])
+		case "download-source":
+			return cmdReleaseDownloadSource(c, args[1:])
+		case "download-binary":
+			return cmdReleaseDownloadBinary(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: releases %s", args[0])
 		}
 
 	case "stations", "st":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, get, update, delete, assign, unassign, build, download, build-config")
+			return fmt.Errorf("subcommand required: list, create, get, update, delete, assign, unassign, build, download, build-config, upload-build, upload-run")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -149,6 +174,10 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdStationDownload(c, args[1:])
 		case "build-config", "bc":
 			return cmdStationBuildConfig(c, args[1:])
+		case "upload-build":
+			return cmdStationUploadBuild(c, args[1:])
+		case "upload-run":
+			return cmdStationUploadRun(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: stations %s", args[0])
 		}
@@ -194,6 +223,34 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdProgramReleaseRuns(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: program-releases %s", args[0])
+		}
+
+	case "roles":
+		if len(args) == 0 {
+			return cmdRoleList(c)
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdRoleList(c)
+		case "get":
+			return cmdRoleGet(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: roles %s", args[0])
+		}
+
+	case "patches":
+		if len(args) == 0 {
+			return fmt.Errorf("subcommand required: list, create, download")
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdPatchList(c, args[1:])
+		case "create":
+			return cmdPatchCreate(c, args[1:])
+		case "download", "dl":
+			return cmdPatchDownload(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: patches %s", args[0])
 		}
 
 	case "orgs":
@@ -1166,6 +1223,271 @@ func cmdOrgDelete(c *client, args []string) error {
 		return fmt.Errorf("usage: orgs delete <org_id>")
 	}
 	data, err := c.del("/orgs/" + id)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+// --- Roles ---
+
+func cmdRoleList(c *client) error {
+	data, err := c.get("/roles")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRoleGet(c *client, args []string) error {
+	id, err := needArg(args, 0, "role ID")
+	if err != nil {
+		return fmt.Errorf("usage: roles get <role_id>")
+	}
+	data, err := c.get("/roles/" + id)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+// --- Revision-Program management ---
+
+func cmdRevisionProgramList(c *client, args []string) error {
+	revID, err := needArg(args, 0, "revision ID")
+	if err != nil {
+		return fmt.Errorf("usage: revision-programs list <revision_id>")
+	}
+	data, err := c.get("/revisions/" + revID + "/programs")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRevisionProgramAssign(c *client, args []string) error {
+	revID, err := needArg(args, 0, "revision ID")
+	if err != nil {
+		return fmt.Errorf("usage: revision-programs assign <revision_id> <program_id>")
+	}
+	progID, err := needArg(args, 1, "program ID")
+	if err != nil {
+		return fmt.Errorf("usage: revision-programs assign <revision_id> <program_id>")
+	}
+	data, err := c.post("/revisions/"+revID+"/programs/"+progID, nil)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRevisionProgramUnassign(c *client, args []string) error {
+	revID, err := needArg(args, 0, "revision ID")
+	if err != nil {
+		return fmt.Errorf("usage: revision-programs unassign <revision_id> <program_id>")
+	}
+	progID, err := needArg(args, 1, "program ID")
+	if err != nil {
+		return fmt.Errorf("usage: revision-programs unassign <revision_id> <program_id>")
+	}
+	data, err := c.del("/revisions/" + revID + "/programs/" + progID)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+// --- Release Artifacts ---
+
+func cmdReleaseUploadSource(c *client, args []string) error {
+	id, err := needArg(args, 0, "release ID")
+	if err != nil {
+		return fmt.Errorf("usage: releases upload-source <release_id> <file_path>")
+	}
+	filePath, err := needArg(args, 1, "file path")
+	if err != nil {
+		return fmt.Errorf("usage: releases upload-source <release_id> <file_path>")
+	}
+	data, err := c.uploadFile("/releases/"+id+"/source", "source", filePath, "")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdReleaseUploadBinary(c *client, args []string) error {
+	id, err := needArg(args, 0, "release ID")
+	if err != nil {
+		return fmt.Errorf("usage: releases upload-binary <release_id> <file_path>")
+	}
+	filePath, err := needArg(args, 1, "file path")
+	if err != nil {
+		return fmt.Errorf("usage: releases upload-binary <release_id> <file_path>")
+	}
+	data, err := c.uploadFile("/releases/"+id+"/binary", "binary", filePath, "")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdReleaseDownloadSource(c *client, args []string) error {
+	progID, err := needArg(args, 0, "program ID")
+	if err != nil {
+		return fmt.Errorf("usage: releases download-source <program_id> [version] [output_path]")
+	}
+	path := "/programs/" + progID + "/source"
+	version := flagVal(os.Args, "--version")
+	if len(args) > 1 && !strings.HasPrefix(args[1], "--") {
+		version = args[1]
+	}
+	if version != "" {
+		path += "?version=" + version
+	}
+	destPath := "source.tar.gz"
+	if len(args) > 2 {
+		destPath = args[2]
+	}
+	return c.downloadFile(path, destPath)
+}
+
+func cmdReleaseDownloadBinary(c *client, args []string) error {
+	progID, err := needArg(args, 0, "program ID")
+	if err != nil {
+		return fmt.Errorf("usage: releases download-binary <program_id> [version] [output_path]")
+	}
+	path := "/programs/" + progID + "/binary"
+	version := flagVal(os.Args, "--version")
+	if len(args) > 1 && !strings.HasPrefix(args[1], "--") {
+		version = args[1]
+	}
+	if version != "" {
+		path += "?version=" + version
+	}
+	destPath := "binary"
+	if len(args) > 2 {
+		destPath = args[2]
+	}
+	return c.downloadFile(path, destPath)
+}
+
+// --- Patch Sets ---
+
+func cmdPatchList(c *client, args []string) error {
+	progID, err := needArg(args, 0, "program ID")
+	if err != nil {
+		return fmt.Errorf("usage: patches list <program_id>")
+	}
+	data, err := c.get("/programs/" + progID + "/patches")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdPatchCreate(c *client, args []string) error {
+	progID, err := needArg(args, 0, "program ID")
+	if err != nil {
+		return fmt.Errorf("usage: patches create <program_id> <file1> [file2 ...] [--message <msg>] [--author <name>] [--station <id>]")
+	}
+	if len(args) < 2 {
+		return fmt.Errorf("usage: patches create <program_id> <file1> [file2 ...]")
+	}
+	message := flagVal(os.Args, "--message")
+	author := flagVal(os.Args, "--author")
+	stationID := flagVal(os.Args, "--station")
+
+	data, err := c.uploadPatches("/programs/"+progID+"/patches", args[1:], message, author, stationID)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdPatchDownload(c *client, args []string) error {
+	progID, err := needArg(args, 0, "program ID")
+	if err != nil {
+		return fmt.Errorf("usage: patches download <program_id> [--id <patch_set_id>] [output_path]")
+	}
+	path := "/programs/" + progID + "/patches/download"
+	psID := flagVal(os.Args, "--id")
+	if psID != "" {
+		path += "?id=" + psID
+	}
+	destPath := "patches.tar.gz"
+	if len(args) > 1 && !strings.HasPrefix(args[1], "--") {
+		destPath = args[1]
+	}
+	return c.downloadFile(path, destPath)
+}
+
+// --- File Download ---
+
+func cmdFileDownload(c *client, args []string) error {
+	id, err := needArg(args, 0, "file ID")
+	if err != nil {
+		return fmt.Errorf("usage: files download <file_id> [output_path]")
+	}
+	destPath := "downloaded-file"
+	if len(args) > 1 {
+		destPath = args[1]
+	}
+	return c.downloadFile("/revision-files/"+id+"/download", destPath)
+}
+
+// --- Station Upload Build ---
+
+func cmdStationUploadBuild(c *client, args []string) error {
+	id, err := needArg(args, 0, "station ID")
+	if err != nil {
+		return fmt.Errorf("usage: stations upload-build <station_id> <target> <binary_path>")
+	}
+	target, err := needArg(args, 1, "target (e.g. linux-amd64)")
+	if err != nil {
+		return fmt.Errorf("usage: stations upload-build <station_id> <target> <binary_path>")
+	}
+	filePath, err := needArg(args, 2, "binary file path")
+	if err != nil {
+		return fmt.Errorf("usage: stations upload-build <station_id> <target> <binary_path>")
+	}
+	data, err := c.uploadBuild("/stations/"+id+"/builds", filePath, target)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+// --- Station Upload Run ---
+
+func cmdStationUploadRun(c *client, args []string) error {
+	id, err := needArg(args, 0, "station ID")
+	if err != nil {
+		return fmt.Errorf("usage: stations upload-run <station_id> <manifest_path> [results_path] [report_path]")
+	}
+	manifestPath, err := needArg(args, 1, "manifest file path")
+	if err != nil {
+		return fmt.Errorf("usage: stations upload-run <station_id> <manifest_path> [results_path] [report_path]")
+	}
+	resultsPath := ""
+	if len(args) > 2 {
+		resultsPath = args[2]
+	}
+	reportPath := ""
+	if len(args) > 3 {
+		reportPath = args[3]
+	}
+	data, err := c.uploadRun("/stations/"+id+"/runs", manifestPath, resultsPath, reportPath)
 	if err != nil {
 		return err
 	}
