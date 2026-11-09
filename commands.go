@@ -253,6 +253,27 @@ func dispatch(c *client, cmd string, args []string) error {
 			return fmt.Errorf("unknown subcommand: patches %s", args[0])
 		}
 
+	case "devices":
+		if len(args) == 0 {
+			return cmdDeviceList(c, nil)
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdDeviceList(c, args[1:])
+		case "provision":
+			return cmdDeviceProvision(c, args[1:])
+		case "get":
+			return cmdDeviceGet(c, args[1:])
+		case "lookup":
+			return cmdDeviceLookup(c, args[1:])
+		case "events":
+			return cmdDeviceEvents(c, args[1:])
+		case "update":
+			return cmdDeviceUpdate(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: devices %s", args[0])
+		}
+
 	case "orgs":
 		if len(args) == 0 {
 			return fmt.Errorf("subcommand required: list, create, get, regen, delete")
@@ -1488,6 +1509,120 @@ func cmdStationUploadRun(c *client, args []string) error {
 		reportPath = args[3]
 	}
 	data, err := c.uploadRun("/stations/"+id+"/runs", manifestPath, resultsPath, reportPath)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+// --- Devices ---
+
+func cmdDeviceList(c *client, args []string) error {
+	path := "/devices"
+	if len(args) > 0 {
+		path += "?product_id=" + args[0]
+	}
+	data, err := c.get(path)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdDeviceProvision(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: devices provision <product_id> <persistent_id> [revision_id] [station_id] [hw_key=hw_val ...]")
+	}
+	body := map[string]any{
+		"product_id":    args[0],
+		"persistent_id": args[1],
+	}
+	if len(args) > 2 {
+		body["revision_id"] = args[2]
+	}
+	if len(args) > 3 {
+		body["station_id"] = args[3]
+	}
+	hwIDs := map[string]string{}
+	for _, a := range args[4:] {
+		if k, v, ok := strings.Cut(a, "="); ok {
+			hwIDs[k] = v
+		}
+	}
+	if len(hwIDs) > 0 {
+		body["hardware_ids"] = hwIDs
+	}
+	data, err := c.post("/devices/provision", body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdDeviceGet(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: devices get <device_id>")
+	}
+	data, err := c.get("/devices/" + args[0])
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdDeviceLookup(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: devices lookup <persistent_id> <product_id> | devices lookup serial=<serial>")
+	}
+	if strings.HasPrefix(args[0], "serial=") {
+		data, err := c.get("/devices/lookup?serial=" + strings.TrimPrefix(args[0], "serial="))
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+	}
+	if len(args) < 2 {
+		return fmt.Errorf("usage: devices lookup <persistent_id> <product_id>")
+	}
+	data, err := c.get("/devices/lookup?persistent_id=" + args[0] + "&product_id=" + args[1])
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdDeviceEvents(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: devices events <device_id>")
+	}
+	data, err := c.get("/devices/" + args[0] + "/events")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdDeviceUpdate(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: devices update <device_id> <status> [station_id] [program_id]")
+	}
+	body := map[string]any{
+		"status": args[1],
+	}
+	if len(args) > 2 {
+		body["station_id"] = args[2]
+	}
+	if len(args) > 3 {
+		body["program_id"] = args[3]
+	}
+	data, err := c.patch("/devices/"+args[0], body)
 	if err != nil {
 		return err
 	}
