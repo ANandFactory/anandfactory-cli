@@ -1368,10 +1368,10 @@ func cmdRunLint(args []string) error {
 	// Release linking
 	appHash, _ := m["app_hash"].(string)
 	fwHash, _ := m["fw_hash"].(string)
-	releaseID, _ := m["release_id"].(string)
+	releaseID, _ := m["program_release_id"].(string)
 	releaseVer, _ := m["release_version"].(string)
 	if appHash == "" && fwHash == "" && releaseID == "" && releaseVer == "" {
-		warnings = append(warnings, "no \"release_id\", \"app_hash\", \"fw_hash\", or \"release_version\" — Release column will be empty. Preferred: add \"release_id\" from the download response.")
+		warnings = append(warnings, "no \"program_release_id\", \"app_hash\", \"fw_hash\", or \"release_version\" — Release column will be empty. Preferred: add \"program_release_id\" from the download response.")
 	}
 
 	// Hardware IDs type check
@@ -1463,7 +1463,7 @@ func cmdRunTemplate(args []string) error {
   "run_id": "PROVISION_<chip_uid>_<timestamp>",
   "stage": "provision",
   "program_id": "<uuid of Provision program>",
-  "release_id": "<uuid from download response>",
+  "program_release_id": "<uuid from download response>",
   "device_id": "<chip_uid hex, e.g. 41048dd61ca19404>",
   "serial_number": "<returned by platform after provisioning>",
   "hardware_ids": {
@@ -1499,7 +1499,7 @@ Results file (provision_results.json):
   "run_id": "FCT_<serial>_<timestamp>",
   "stage": "fct",
   "serial": "<device serial from provisioning, e.g. OMI-QM2LQQ8Z6BRS>",
-  "release_id": "<uuid from download response>",
+  "program_release_id": "<uuid from download response>",
   "overall": "PASS",
   "verdict": "PASS",
   "passed": 27,
@@ -1523,7 +1523,7 @@ Results file (fct_results.json):
   "run_id": "SYSTEM_<serial>_<timestamp>",
   "stage": "system",
   "serial": "<device serial from provisioning>",
-  "release_id": "<uuid from download response>",
+  "program_release_id": "<uuid from download response>",
   "overall": "PASS",
   "passed": 8,
   "failed": 0,
