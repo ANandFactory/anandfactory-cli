@@ -96,7 +96,7 @@ Commands:
   products list          List products
   products create        Create a product
   products get <id>      Get product detail
-  products update <id>   Update a product (name=, serial_prefix=, hardware_id_schema=)
+  products update <id>   Update a product (name=, serial_prefix=, activation_mode=, hardware_id_schema=)
   products delete <id>   Delete a product
   products logo <id> <f> Upload product logo
 
@@ -176,6 +176,7 @@ Commands:
   devices lookup code=<activation_code>        Lookup by activation code
   devices events <id>                          List device lifecycle events
   devices update <id> <status>                 Update device status
+  devices activate <serial>                    Activate device (connect mode)
   devices hardware-schema <product_id>         Get hardware ID schema
 
   roles list                  List RBAC roles
@@ -848,7 +849,7 @@ var commandRegistry = []cmdDef{
 	{"products list", "GET", "/products", "List all products", nil, nil, []string{"products get <id>"}},
 	{"products create", "POST", "/products", "Create a product", []paramSchema{{"name", "string", true, "Product name"}}, nil, []string{"revisions create <product_id> <name>", "access grant <product_id> <org_id>"}},
 	{"products get", "GET", "/products/:id", "Get product detail", []paramSchema{{"id", "uuid", true, "Product ID"}}, nil, []string{"revisions list <product_id>", "access list <product_id>"}},
-	{"products update", "PUT", "/products/:id", "Update product", []paramSchema{{"id", "uuid", true, "Product ID"}, {"name", "string", true, "New name"}}, nil, nil},
+	{"products update", "PUT", "/products/:id", "Update product (key=value pairs: name, serial_prefix, activation_mode, hardware_id_schema)", []paramSchema{{"id", "uuid", true, "Product ID"}, {"name", "string", false, "New name"}, {"serial_prefix", "string", false, "Serial prefix"}, {"activation_mode", "string", false, "Activation mode: code or connect"}, {"hardware_id_schema", "json", false, "Hardware ID schema JSON"}}, nil, nil},
 	{"products delete", "DELETE", "/products/:id", "Delete product", []paramSchema{{"id", "uuid", true, "Product ID"}}, nil, nil},
 	{"revisions list", "GET", "/products/:pid/revisions", "List revisions for product", []paramSchema{{"product_id", "uuid", true, "Product ID"}}, nil, []string{"revisions get <id>"}},
 	{"revisions create", "POST", "/products/:pid/revisions", "Create revision", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"name", "string", true, "Revision name"}}, nil, []string{"programs create <revision_id> <name> <build_cmd>"}},
@@ -897,7 +898,8 @@ var commandRegistry = []cmdDef{
 	{"devices get", "GET", "/devices/:id", "Get device detail", []paramSchema{{"id", "uuid", true, "Device ID"}}, nil, []string{"devices events <id>", "devices update <id> <status>"}},
 	{"devices lookup", "GET", "/devices/lookup", "Lookup device by persistent ID, serial, or activation code", nil, []paramSchema{{"persistent_id", "string", false, "Persistent ID"}, {"product_id", "uuid", false, "Product ID (with persistent_id)"}, {"serial", "string", false, "Serial number"}, {"activation_code", "string", false, "Activation code"}}, nil},
 	{"devices events", "GET", "/devices/:id/events", "List device lifecycle events", []paramSchema{{"id", "uuid", true, "Device ID"}}, nil, nil},
-	{"devices update", "PATCH", "/devices/:id", "Update device status", []paramSchema{{"id", "uuid", true, "Device ID"}, {"status", "string", true, "New status (provisioned|tested|flashed|qc_passed|qc_failed|shipped|retired)"}}, nil, nil},
+	{"devices update", "PATCH", "/devices/:id", "Update device status", []paramSchema{{"id", "uuid", true, "Device ID"}, {"status", "string", true, "New status (provisioned|tested|qc_passed|qc_failed|shipped|retired)"}}, nil, nil},
+	{"devices activate", "POST", "/devices/activate", "Activate a connect-mode device by serial (app sends serial via BLE)", []paramSchema{{"serial", "string", true, "Device serial number"}}, nil, []string{"devices lookup serial=<serial>"}},
 	{"devices hardware-schema", "GET", "/products/:id/hardware-id-schema", "Get required/optional hardware ID fields for a product", []paramSchema{{"product_id", "uuid", true, "Product ID"}}, nil, []string{"devices provision <product_id> <persistent_id> ..."}},
 }
 

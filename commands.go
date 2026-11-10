@@ -270,6 +270,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdDeviceEvents(c, args[1:])
 		case "update":
 			return cmdDeviceUpdate(c, args[1:])
+		case "activate":
+			return cmdDeviceActivate(c, args[1:])
 		case "hardware-schema", "hw-schema":
 			return cmdDeviceHardwareSchema(c, args[1:])
 		default:
@@ -368,7 +370,7 @@ func cmdProductGet(c *client, args []string) error {
 func cmdProductUpdate(c *client, args []string) error {
 	id, err := needArg(args, 0, "product ID")
 	if err != nil {
-		return fmt.Errorf("usage: products update <product_id> [name=<val>] [serial_prefix=<val>] [hardware_id_schema=<json>]")
+		return fmt.Errorf("usage: products update <product_id> [name=<val>] [serial_prefix=<val>] [activation_mode=code|connect] [hardware_id_schema=<json>]")
 	}
 	updates := map[string]any{}
 	for _, arg := range args[1:] {
@@ -379,6 +381,11 @@ func cmdProductUpdate(c *client, args []string) error {
 		}
 		switch k {
 		case "name", "serial_prefix":
+			updates[k] = v
+		case "activation_mode":
+			if v != "code" && v != "connect" {
+				return fmt.Errorf("activation_mode must be 'code' or 'connect'")
+			}
 			updates[k] = v
 		case "hardware_id_schema":
 			var schema json.RawMessage
@@ -1648,6 +1655,19 @@ func cmdDeviceUpdate(c *client, args []string) error {
 		body["program_id"] = args[3]
 	}
 	data, err := c.patch("/devices/"+args[0], body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdDeviceActivate(c *client, args []string) error {
+	serial, err := needArg(args, 0, "serial")
+	if err != nil {
+		return fmt.Errorf("usage: devices activate <serial>")
+	}
+	data, err := c.post("/devices/activate", map[string]any{"serial": serial})
 	if err != nil {
 		return err
 	}
