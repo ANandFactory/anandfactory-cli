@@ -90,7 +90,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "files":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, upload, update, download, delete")
+			return fmt.Errorf("subcommand required: list, upload, update, download, package, delete")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -101,6 +101,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdFileUpdate(c, args[1:])
 		case "download", "dl":
 			return cmdFileDownload(c, args[1:])
+		case "package", "pkg":
+			return cmdFilePackage(c, args[1:])
 		case "delete", "rm":
 			return cmdFileDelete(c, args[1:])
 		default:
@@ -1527,6 +1529,34 @@ func cmdFileDownload(c *client, args []string) error {
 		destPath = args[1]
 	}
 	return c.downloadFile("/revision-files/"+id+"/download", destPath)
+}
+
+func cmdFilePackage(c *client, args []string) error {
+	revID, err := needArg(args, 0, "revision ID")
+	if err != nil {
+		return fmt.Errorf("usage: files package <revision_id> [output.zip] [part=X] [phase=X] [category=X]")
+	}
+	destPath := ""
+	var queryParams []string
+	for _, a := range args[1:] {
+		if k, v, ok := strings.Cut(a, "="); ok {
+			switch k {
+			case "part", "phase", "category":
+				queryParams = append(queryParams, k+"="+v)
+			}
+		} else if destPath == "" {
+			destPath = a
+		}
+	}
+	if destPath == "" {
+		destPath = "package.zip"
+	}
+
+	path := "/revisions/" + revID + "/files/download"
+	if len(queryParams) > 0 {
+		path += "?" + strings.Join(queryParams, "&")
+	}
+	return c.downloadFile(path, destPath)
 }
 
 // --- Station Upload Build ---

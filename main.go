@@ -131,6 +131,7 @@ Commands:
   files upload <rid> ...      Upload a file to a revision
   files update <id> ...       Update file metadata (part, phase, description)
   files download <id> [path]  Download a revision file
+  files package <rid> [zip]   Download filtered files as ZIP (part=/phase=/category=)
   files delete <id>           Delete a revision file
 
   revision-programs list <rid>          List programs for a revision
@@ -888,6 +889,7 @@ var commandRegistry = []cmdDef{
 	{"files upload", "POST", "/revisions/:rid/files", "Upload file to revision (upserts on same name+category)", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"category", "string", true, "File category"}, {"file", "path", true, "Local file path"}, {"part", "string", false, "Part name (e.g. mainboard, charger, fpc)"}, {"phase", "string", false, "Phase (e.g. PCB Fab, SMT Assembly)"}, {"description", "string", false, "File description"}}, nil, nil},
 	{"files update", "PATCH", "/revision-files/:id", "Update file metadata", []paramSchema{{"id", "uint", true, "File ID"}, {"part", "string", false, "Part name"}, {"phase", "string", false, "Phase"}, {"description", "string", false, "Description"}, {"category", "string", false, "Category"}}, nil, nil},
 	{"files download", "GET", "/revision-files/:id/download", "Download revision file", []paramSchema{{"id", "uuid", true, "File ID"}, {"path", "path", false, "Destination path"}}, nil, nil},
+	{"files package", "GET", "/revisions/:rid/files/download", "Download filtered files as ZIP", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"output", "path", false, "Output ZIP path"}, {"part", "string", false, "Filter by part"}, {"phase", "string", false, "Filter by phase"}, {"category", "string", false, "Filter by category"}}, nil, nil},
 	{"files delete", "DELETE", "/revision-files/:id", "Delete revision file", []paramSchema{{"id", "uuid", true, "File ID"}}, nil, nil},
 	{"revision-programs list", "GET", "/revisions/:rid/programs", "List programs assigned to revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, nil},
 	{"revision-programs assign", "POST", "/revisions/:rid/programs/:pid", "Assign program to revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"program_id", "uuid", true, "Program ID"}}, nil, nil},
