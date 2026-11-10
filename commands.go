@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -208,13 +209,17 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "runs":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, get")
+			return fmt.Errorf("subcommand required: list, get, lint, template")
 		}
 		switch args[0] {
 		case "list", "ls":
 			return cmdRunList(c, args[1:])
 		case "get":
 			return cmdRunGet(c, args[1:])
+		case "lint":
+			return cmdRunLint(args[1:])
+		case "template":
+			return cmdRunTemplate(args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: runs %s", args[0])
 		}
@@ -1066,19 +1071,39 @@ func cmdReleaseList(c *client, args []string) error {
 
 func cmdReleaseCreate(c *client, args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: releases create <program_id> <version> [notes=<text>] [build_ref=<ref>] [status=draft|published]")
+		return fmt.Errorf("usage: releases create <program_id> <version> [notes=<text>] [build_ref=<ref>] [status=draft|published]\n       releases create <program_id> version=<ver> [notes=<text>] [build_ref=<ref>] [status=draft|published]")
 	}
-	body := map[string]string{
-		"version": args[1],
-	}
-	for _, arg := range args[2:] {
-		parts := strings.SplitN(arg, "=", 2)
-		if len(parts) == 2 {
-			switch parts[0] {
-			case "notes", "build_ref", "status":
-				body[parts[0]] = parts[1]
+	body := map[string]string{}
+	// Accept version as positional arg[1] or as version=<val> named param
+	if strings.Contains(args[1], "=") {
+		// All remaining args are named params
+		for _, arg := range args[1:] {
+			parts := strings.SplitN(arg, "=", 2)
+			if len(parts) == 2 {
+				switch parts[0] {
+				case "version", "notes", "build_ref", "status":
+					body[parts[0]] = parts[1]
+				default:
+					return fmt.Errorf("unknown parameter %q (valid: version, notes, build_ref, status)", parts[0])
+				}
 			}
 		}
+	} else {
+		body["version"] = args[1]
+		for _, arg := range args[2:] {
+			parts := strings.SplitN(arg, "=", 2)
+			if len(parts) == 2 {
+				switch parts[0] {
+				case "notes", "build_ref", "status":
+					body[parts[0]] = parts[1]
+				default:
+					return fmt.Errorf("unknown parameter %q (valid: notes, build_ref, status)", parts[0])
+				}
+			}
+		}
+	}
+	if body["version"] == "" {
+		return fmt.Errorf("version is required: releases create <program_id> version=<ver>")
 	}
 	data, err := c.post("/programs/"+args[0]+"/releases", body)
 	if err != nil {
@@ -1274,6 +1299,273 @@ func cmdRunGet(c *client, args []string) error {
 		return err
 	}
 	c.printResult(data)
+	return nil
+}
+
+func cmdRunLint(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: runs lint <manifest.json> [<results.json>]")
+	}
+	data, err := os.ReadFile(args[0])
+	if err != nil {
+		return fmt.Errorf("read %s: %w", args[0], err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL  %s is not valid JSON: %v\n", args[0], err)
+		os.Exit(1)
+	}
+
+	var errors, warnings []string
+	stage, _ := m["stage"].(string)
+
+	// Required fields for all stages
+	if _, ok := m["run_id"]; !ok {
+		warnings = append(warnings, "missing run_id — server will auto-generate one, but explicit IDs are easier to trace")
+	}
+	if stage == "" {
+		errors = append(errors, "missing \"stage\" — required to auto-detect program (provision, fct, system, acoustic, slt, rf)")
+	}
+
+	// Device identification
+	deviceID, _ := m["device_id"].(string)
+	serial, _ := m["serial"].(string)
+	serialNum, _ := m["serial_number"].(string)
+	if serial == "" {
+		serial = serialNum
+	}
+	isProvision := strings.EqualFold(stage, "provision")
+
+	if isProvision {
+		if deviceID == "" {
+			errors = append(errors, "provision stage requires \"device_id\" (chip UID / persistent hardware identifier)")
+		}
+		if _, ok := m["hardware_ids"]; !ok {
+			warnings = append(warnings, "missing \"hardware_ids\" — provision should include chip registers (chip_uid, ficr_part, etc.)")
+		}
+	} else {
+		if serial == "" && deviceID == "" {
+			errors = append(errors, "non-provision stage requires \"serial\" (from provisioning) or \"device_id\" (legacy)")
+		}
+		if serial == "" && deviceID != "" {
+			warnings = append(warnings, "using legacy \"device_id\" — prefer \"serial\" from provisioning for simpler lookups")
+		}
+	}
+
+	// Verdict / counts
+	overall, _ := m["overall"].(string)
+	verdict, _ := m["verdict"].(string)
+	if overall == "" && verdict == "" {
+		warnings = append(warnings, "missing \"overall\" or \"verdict\" — run will have empty verdict in the portal")
+	}
+	passed, _ := m["passed"].(float64)
+	failed, _ := m["failed"].(float64)
+	total, _ := m["total"].(float64)
+	if passed == 0 && failed == 0 && total == 0 {
+		warnings = append(warnings, "passed/failed/total are all 0 — portal P/F/S column will show 0/0/0")
+	}
+
+	// Release linking
+	appHash, _ := m["app_hash"].(string)
+	fwHash, _ := m["fw_hash"].(string)
+	releaseVer, _ := m["release_version"].(string)
+	if appHash == "" && fwHash == "" && releaseVer == "" {
+		warnings = append(warnings, "no \"app_hash\", \"fw_hash\", or \"release_version\" — Release column will be empty in portal. Add \"release_version\": \"v1.0.0\" to link the run to its program release.")
+	}
+
+	// Hardware IDs type check
+	if hwRaw, ok := m["hardware_ids"]; ok {
+		if hwMap, ok := hwRaw.(map[string]any); ok {
+			for k, v := range hwMap {
+				switch v.(type) {
+				case string:
+				case float64:
+					warnings = append(warnings, fmt.Sprintf("hardware_ids.%s is a number (%v) — platform accepts this but strings are canonical", k, v))
+				default:
+					errors = append(errors, fmt.Sprintf("hardware_ids.%s has unsupported type %T — must be string or number", k, v))
+				}
+			}
+		}
+	}
+
+	// Program ID
+	if _, ok := m["program_id"]; !ok && !isProvision {
+		warnings = append(warnings, "missing \"program_id\" — server auto-detects from stage name, but explicit is more reliable")
+	}
+
+	// Lint results file if provided
+	if len(args) > 1 {
+		rData, rErr := os.ReadFile(args[1])
+		if rErr != nil {
+			errors = append(errors, fmt.Sprintf("cannot read results file %s: %v", args[1], rErr))
+		} else {
+			var rMap map[string]any
+			if json.Unmarshal(rData, &rMap) != nil {
+				errors = append(errors, fmt.Sprintf("%s is not valid JSON", args[1]))
+			} else {
+				results, hasResults := rMap["results"]
+				tests, hasTests := rMap["tests"]
+				if !hasResults && !hasTests {
+					errors = append(errors, fmt.Sprintf("%s has no \"results\" or \"tests\" array — report will show 0 steps", args[1]))
+				}
+				var items []any
+				if hasResults {
+					items, _ = results.([]any)
+				} else if hasTests {
+					items, _ = tests.([]any)
+					warnings = append(warnings, fmt.Sprintf("%s uses \"tests\" key — platform accepts this but \"results\" is canonical", args[1]))
+				}
+				for i, item := range items {
+					if row, ok := item.(map[string]any); ok {
+						hasID := row["test_id"] != nil || row["test"] != nil || row["name"] != nil
+						hasVerdict := row["verdict"] != nil || row["status"] != nil
+						if !hasID {
+							errors = append(errors, fmt.Sprintf("%s[%d]: missing test identifier (test_id, test, or name)", args[1], i))
+							break
+						}
+						if !hasVerdict {
+							errors = append(errors, fmt.Sprintf("%s[%d]: missing verdict (verdict or status)", args[1], i))
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if len(errors) == 0 && len(warnings) == 0 {
+		fmt.Println("OK  manifest is valid")
+		return nil
+	}
+	for _, e := range errors {
+		fmt.Fprintf(os.Stderr, "ERROR  %s\n", e)
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "WARN   %s\n", w)
+	}
+	if len(errors) > 0 {
+		fmt.Fprintf(os.Stderr, "\n%d error(s), %d warning(s)\n", len(errors), len(warnings))
+		os.Exit(1)
+	}
+	fmt.Fprintf(os.Stderr, "\n%d warning(s), 0 errors — upload will succeed but some portal columns may be empty\n", len(warnings))
+	return nil
+}
+
+func cmdRunTemplate(args []string) error {
+	stage := "fct"
+	if len(args) > 0 {
+		stage = strings.ToLower(args[0])
+	}
+
+	templates := map[string]string{
+		"provision": `{
+  "run_id": "PROVISION_<chip_uid>_<timestamp>",
+  "stage": "provision",
+  "program_id": "<uuid of Provision program>",
+  "release_version": "v1.0.0",
+  "device_id": "<chip_uid hex, e.g. 41048dd61ca19404>",
+  "serial_number": "<returned by platform after provisioning>",
+  "hardware_ids": {
+    "chip_uid": "<chip_uid hex>",
+    "ficr_part": "0x5340",
+    "ficr_variant": "CLAA",
+    "ficr_package": "0x2000",
+    "ram_kb": "512",
+    "flash_kb": "1024"
+  },
+  "overall": "PASS",
+  "passed": 6,
+  "failed": 0,
+  "skipped": 0,
+  "total": 6,
+  "elapsed_s": 23.1,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
+
+Results file (provision_results.json):
+{
+  "results": [
+    {"test_id": "recover", "verdict": "PASS", "detail": "OK"},
+    {"test_id": "read_chip_uid", "verdict": "PASS", "detail": "<chip_uid>"},
+    {"test_id": "read_ficr_info", "verdict": "PASS", "detail": "5 fields"},
+    {"test_id": "provision_api", "verdict": "PASS", "detail": "serial=OMI-XXXX"},
+    {"test_id": "write_serial", "verdict": "PASS", "detail": "OMI-XXXX -> UICR"},
+    {"test_id": "verify_serial", "verdict": "PASS", "detail": "readback OK"}
+  ],
+  "summary": {"total": 6, "pass": 6, "fail": 0, "skip": 0}
+}`,
+		"fct": `{
+  "run_id": "FCT_<serial>_<timestamp>",
+  "stage": "fct",
+  "serial": "<device serial from provisioning, e.g. OMI-QM2LQQ8Z6BRS>",
+  "app_hash": "<sha256 of test binary>",
+  "release_version": "v2.2.0",
+  "overall": "PASS",
+  "verdict": "PASS",
+  "passed": 27,
+  "failed": 0,
+  "skipped": 1,
+  "total": 28,
+  "elapsed_s": 17.5,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
+
+Results file (fct_results.json):
+{
+  "results": [
+    {"test_id": "power_on", "verdict": "PASS", "measured": 3.3, "lower_limit": 3.0, "upper_limit": 3.6, "units": "V"},
+    {"test_id": "ble_rssi", "verdict": "PASS", "measured": -45, "lower_limit": -70, "upper_limit": -20, "units": "dBm"},
+    {"test_id": "mic_snr", "verdict": "PASS", "measured": 62, "lower_limit": 55, "upper_limit": null, "units": "dB"}
+  ],
+  "summary": {"total": 3, "pass": 3, "fail": 0, "skip": 0}
+}`,
+		"system": `{
+  "run_id": "SYSTEM_<serial>_<timestamp>",
+  "stage": "system",
+  "serial": "<device serial from provisioning>",
+  "app_hash": "<sha256 of test binary>",
+  "release_version": "v2.2.0",
+  "overall": "PASS",
+  "passed": 8,
+  "failed": 0,
+  "skipped": 0,
+  "total": 8,
+  "elapsed_s": 114.6,
+  "firmware": "3.0.22",
+  "timestamp": "2026-01-01T00:00:00Z"
+}
+
+Results file (system_results.json):
+{
+  "results": [
+    {"test_id": "ota_v3.0.18_to_v3.0.21", "verdict": "PASS", "detail": "134.9s", "group": "ota"},
+    {"test_id": "ota_v3.0.21_to_v3.0.22", "verdict": "PASS", "detail": "90.9s", "group": "ota"},
+    {"test_id": "ble_reconnect", "verdict": "PASS", "detail": "connected in 2.3s", "group": "connectivity"}
+  ],
+  "summary": {"total": 3, "pass": 3, "fail": 0, "skip": 0}
+}`,
+	}
+
+	// Also support acoustic, slt, rf with the same fct-like template
+	for _, s := range []string{"acoustic", "slt", "rf"} {
+		if _, ok := templates[s]; !ok {
+			templates[s] = strings.ReplaceAll(
+				strings.ReplaceAll(templates["fct"], "\"fct\"", "\""+s+"\""),
+				"fct_results.json", s+"_results.json",
+			)
+		}
+	}
+
+	tmpl, ok := templates[stage]
+	if !ok {
+		stages := make([]string, 0, len(templates))
+		for k := range templates {
+			stages = append(stages, k)
+		}
+		sort.Strings(stages)
+		return fmt.Errorf("unknown stage %q — available: %s", stage, strings.Join(stages, ", "))
+	}
+	fmt.Println(tmpl)
 	return nil
 }
 
