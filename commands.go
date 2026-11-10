@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -1537,12 +1538,12 @@ func cmdFilePackage(c *client, args []string) error {
 		return fmt.Errorf("usage: files package <revision_id> [output.zip] [part=X] [phase=X] [category=X]")
 	}
 	destPath := ""
-	var queryParams []string
+	q := url.Values{}
 	for _, a := range args[1:] {
 		if k, v, ok := strings.Cut(a, "="); ok {
 			switch k {
 			case "part", "phase", "category":
-				queryParams = append(queryParams, k+"="+v)
+				q.Set(k, v)
 			}
 		} else if destPath == "" {
 			destPath = a
@@ -1553,8 +1554,8 @@ func cmdFilePackage(c *client, args []string) error {
 	}
 
 	path := "/revisions/" + revID + "/files/download"
-	if len(queryParams) > 0 {
-		path += "?" + strings.Join(queryParams, "&")
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
 	}
 	return c.downloadFile(path, destPath)
 }
