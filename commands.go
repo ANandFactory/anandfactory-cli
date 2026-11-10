@@ -183,6 +183,10 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdStationUploadBuild(c, args[1:])
 		case "upload-run":
 			return cmdStationUploadRun(c, args[1:])
+		case "provision":
+			return cmdStationProvision(c, args[1:])
+		case "runs":
+			return cmdStationRuns(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: stations %s", args[0])
 		}
@@ -279,6 +283,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdDeviceActivate(c, args[1:])
 		case "hardware-schema", "hw-schema":
 			return cmdDeviceHardwareSchema(c, args[1:])
+		case "templates", "tpl":
+			return cmdDeviceTemplates(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: devices %s", args[0])
 		}
@@ -1225,15 +1231,32 @@ func cmdStationBuildConfig(c *client, args []string) error {
 
 func cmdRunList(c *client, args []string) error {
 	path := "/runs"
-	stationID := flagVal(os.Args, "--station")
-	if stationID != "" {
-		path += "?station_id=" + stationID
+	params := url.Values{}
+	if v := flagVal(os.Args, "--station"); v != "" {
+		params.Set("station_id", v)
+	}
+	if v := flagVal(os.Args, "--serial"); v != "" {
+		params.Set("serial", v)
+	}
+	if v := flagVal(os.Args, "--verdict"); v != "" {
+		params.Set("verdict", v)
+	}
+	if v := flagVal(os.Args, "--limit"); v != "" {
+		params.Set("limit", v)
+	}
+	if len(params) > 0 {
+		path += "?" + params.Encode()
 	}
 	data, err := c.get(path)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		"anandfactory runs get <station_id> <run_id>",
+		"anandfactory runs list --serial <serial>",
+		"anandfactory runs list --station <station_id>",
+		"anandfactory runs list --verdict PASS",
+	)
 	return nil
 }
 
@@ -1610,6 +1633,63 @@ func cmdStationUploadRun(c *client, args []string) error {
 	return nil
 }
 
+func cmdStationProvision(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf(`usage: stations provision <station_id> <persistent_id> [--program <program_id>] [--run <run_id>] [hw_key=hw_val ...]
+
+Provisions a device on the station. Requires the station's st_ upload token.
+The persistent_id should be the chip's unique identifier (e.g. FICR.INFO.DEVICEID).
+
+Example:
+  anandfactory stations provision abc123 01e88bce7987be9d --program f7dc... chip_uid=01e88bce7987be9d ficr_part=0x53`)
+	}
+	body := map[string]any{
+		"persistent_id": args[1],
+	}
+	if v := flagVal(os.Args, "--program"); v != "" {
+		body["program_id"] = v
+	}
+	if v := flagVal(os.Args, "--run"); v != "" {
+		body["run_id"] = v
+	}
+	hwIDs := map[string]string{}
+	for _, a := range args[2:] {
+		if strings.HasPrefix(a, "--") {
+			continue
+		}
+		if k, v, ok := strings.Cut(a, "="); ok {
+			hwIDs[k] = v
+		}
+	}
+	if len(hwIDs) > 0 {
+		body["hardware_ids"] = hwIDs
+	}
+	data, err := c.post("/stations/"+args[0]+"/provision", body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data,
+		"anandfactory devices get <device_id>",
+		"anandfactory devices lookup serial=<serial>",
+	)
+	return nil
+}
+
+func cmdStationRuns(c *client, args []string) error {
+	id, err := needArg(args, 0, "station ID")
+	if err != nil {
+		return fmt.Errorf("usage: stations runs <station_id>")
+	}
+	data, err := c.get("/stations/" + id + "/runs")
+	if err != nil {
+		return err
+	}
+	c.printResult(data,
+		"anandfactory runs get <station_id> <run_id>",
+	)
+	return nil
+}
+
 // --- Devices ---
 
 func cmdDeviceList(c *client, args []string) error {
@@ -1626,32 +1706,33 @@ func cmdDeviceList(c *client, args []string) error {
 }
 
 func cmdDeviceProvision(c *client, args []string) error {
-	if len(args) < 3 {
-		return fmt.Errorf("usage: devices provision <product_id> <persistent_id> <station_id> [revision_id] [hw_key=hw_val ...]")
-	}
-	body := map[string]any{
-		"product_id":    args[0],
-		"persistent_id": args[1],
-		"station_id":    args[2],
-	}
-	if len(args) > 3 {
-		body["revision_id"] = args[3]
-	}
-	hwIDs := map[string]string{}
-	for _, a := range args[4:] {
-		if k, v, ok := strings.Cut(a, "="); ok {
-			hwIDs[k] = v
-		}
-	}
-	if len(hwIDs) > 0 {
-		body["hardware_ids"] = hwIDs
-	}
-	data, err := c.post("/devices/provision", body)
-	if err != nil {
-		return err
-	}
-	c.printResult(data)
-	return nil
+	return fmt.Errorf(`POST /devices/provision is deprecated (410 Gone).
+
+Devices must be provisioned through the program workflow:
+
+  1. Build the Provision program on the platform
+  2. Create a release for the Provision program
+  3. Download the release binary to the station
+  4. Run the Provision binary on the station with the device connected
+  5. Upload the results with stage "Provision" and a device block:
+     anandfactory stations upload-run <station_id> manifest.json
+
+  The manifest.json for provisioning should contain:
+    {
+      "stage": "Provision",
+      "device": {
+        "persistent_id": "<chip_uid>",
+        "persistent_id_type": "chip_uid",
+        "hardware_ids": {"chip_uid": "...", "ficr_deviceaddr": "...", ...}
+      }
+    }
+
+  The upload response returns the device serial. Use that serial
+  for all subsequent test run uploads:
+    {"serial": "OMI-CV1-ABCD1234", "stage": "FCT", ...}
+
+  Or use the station provision API directly (requires st_ upload token):
+    anandfactory stations provision <station_id> <persistent_id> [--program <id>] [hw_key=hw_val ...]`)
 }
 
 func cmdDeviceGet(c *client, args []string) error {
@@ -1752,7 +1833,28 @@ func cmdDeviceHardwareSchema(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult(data,
+		"anandfactory devices templates",
+		"anandfactory devices templates --family nRF",
+	)
+	return nil
+}
+
+func cmdDeviceTemplates(c *client, args []string) error {
+	path := "/hardware-id-templates"
+	if v := flagVal(os.Args, "--family"); v != "" {
+		path += "?family=" + url.QueryEscape(v)
+	}
+	data, err := c.get(path)
+	if err != nil {
+		return err
+	}
+	c.printResult(data,
+		"anandfactory devices templates --family nRF",
+		"anandfactory devices templates --family ESP32",
+		"anandfactory devices templates --family STM32",
+		"anandfactory devices hardware-schema <product_id>",
+	)
 	return nil
 }
 
