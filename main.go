@@ -129,6 +129,7 @@ Commands:
 
   files list <rid>            List revision files
   files upload <rid> ...      Upload a file to a revision
+  files update <id> ...       Update file metadata (part, phase, description)
   files download <id> [path]  Download a revision file
   files delete <id>           Delete a revision file
 
@@ -555,7 +556,7 @@ func (c *client) do(method, path string, body io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-func (c *client) uploadFile(path, fieldName, filePath, category string) ([]byte, error) {
+func (c *client) uploadFile(path, fieldName, filePath, category string, extraFields ...string) ([]byte, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("open file: %w", err)
@@ -567,6 +568,9 @@ func (c *client) uploadFile(path, fieldName, filePath, category string) ([]byte,
 
 	if category != "" {
 		w.WriteField("category", category)
+	}
+	for i := 0; i+1 < len(extraFields); i += 2 {
+		w.WriteField(extraFields[i], extraFields[i+1])
 	}
 
 	part, err := w.CreateFormFile(fieldName, filepath.Base(filePath))
@@ -881,7 +885,8 @@ var commandRegistry = []cmdDef{
 	{"roles list", "GET", "/roles", "List RBAC roles", nil, nil, []string{"roles get <id>"}},
 	{"roles get", "GET", "/roles/:id", "Get role detail", []paramSchema{{"id", "uuid", true, "Role ID"}}, nil, nil},
 	{"files list", "GET", "/revisions/:rid/files", "List revision files", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, []string{"files upload <revision_id> <category> <file>", "files download <id>"}},
-	{"files upload", "POST", "/revisions/:rid/files", "Upload file to revision (upserts on same name+category)", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"category", "string", true, "File category"}, {"file", "path", true, "Local file path"}}, nil, nil},
+	{"files upload", "POST", "/revisions/:rid/files", "Upload file to revision (upserts on same name+category)", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"category", "string", true, "File category"}, {"file", "path", true, "Local file path"}, {"part", "string", false, "Part name (e.g. mainboard, charger, fpc)"}, {"phase", "string", false, "Phase (e.g. PCB Fab, SMT Assembly)"}, {"description", "string", false, "File description"}}, nil, nil},
+	{"files update", "PATCH", "/revision-files/:id", "Update file metadata", []paramSchema{{"id", "uint", true, "File ID"}, {"part", "string", false, "Part name"}, {"phase", "string", false, "Phase"}, {"description", "string", false, "Description"}, {"category", "string", false, "Category"}}, nil, nil},
 	{"files download", "GET", "/revision-files/:id/download", "Download revision file", []paramSchema{{"id", "uuid", true, "File ID"}, {"path", "path", false, "Destination path"}}, nil, nil},
 	{"files delete", "DELETE", "/revision-files/:id", "Delete revision file", []paramSchema{{"id", "uuid", true, "File ID"}}, nil, nil},
 	{"revision-programs list", "GET", "/revisions/:rid/programs", "List programs assigned to revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, nil},

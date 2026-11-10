@@ -90,13 +90,15 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "files":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, upload, download, delete")
+			return fmt.Errorf("subcommand required: list, upload, update, download, delete")
 		}
 		switch args[0] {
 		case "list", "ls":
 			return cmdFileList(c, args[1:])
 		case "upload":
 			return cmdFileUpload(c, args[1:])
+		case "update":
+			return cmdFileUpdate(c, args[1:])
 		case "download", "dl":
 			return cmdFileDownload(c, args[1:])
 		case "delete", "rm":
@@ -692,18 +694,53 @@ func cmdFileList(c *client, args []string) error {
 func cmdFileUpload(c *client, args []string) error {
 	revID, err := needArg(args, 0, "revision ID")
 	if err != nil {
-		return fmt.Errorf("usage: files upload <revision_id> <category> <file_path>")
+		return fmt.Errorf("usage: files upload <revision_id> <category> <file_path> [part=X] [phase=X] [description=X]")
 	}
 	category, err := needArg(args, 1, "category (design|manufacturing|bom|mechanical|tooling|assembly|firmware|testing|packaging|compliance)")
 	if err != nil {
-		return fmt.Errorf("usage: files upload <revision_id> <category> <file_path>\n  categories: design, manufacturing, bom, mechanical, tooling, assembly, firmware, testing, packaging, compliance")
+		return fmt.Errorf("usage: files upload <revision_id> <category> <file_path> [part=X] [phase=X] [description=X]\n  categories: design, manufacturing, bom, mechanical, tooling, assembly, firmware, testing, packaging, compliance")
 	}
 	filePath, err := needArg(args, 2, "file path")
 	if err != nil {
-		return fmt.Errorf("usage: files upload <revision_id> <category> <file_path>")
+		return fmt.Errorf("usage: files upload <revision_id> <category> <file_path> [part=X] [phase=X] [description=X]")
 	}
 
-	data, err := c.uploadFile("/revisions/"+revID+"/files", "file", filePath, category)
+	var extraFields []string
+	for _, a := range args[3:] {
+		if k, v, ok := strings.Cut(a, "="); ok {
+			switch k {
+			case "part", "phase", "description":
+				extraFields = append(extraFields, k, v)
+			}
+		}
+	}
+
+	data, err := c.uploadFile("/revisions/"+revID+"/files", "file", filePath, category, extraFields...)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdFileUpdate(c *client, args []string) error {
+	id, err := needArg(args, 0, "file ID")
+	if err != nil {
+		return fmt.Errorf("usage: files update <file_id> [part=X] [phase=X] [description=X] [category=X]")
+	}
+	body := map[string]any{}
+	for _, a := range args[1:] {
+		if k, v, ok := strings.Cut(a, "="); ok {
+			switch k {
+			case "part", "phase", "description", "category":
+				body[k] = v
+			}
+		}
+	}
+	if len(body) == 0 {
+		return fmt.Errorf("usage: files update <file_id> [part=X] [phase=X] [description=X] [category=X]")
+	}
+	data, err := c.patch("/revision-files/"+id, body)
 	if err != nil {
 		return err
 	}
