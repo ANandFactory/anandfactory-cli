@@ -139,9 +139,20 @@ Commands:
   revision-programs assign <rid> <pid>  Assign program to revision
   revision-programs unassign <rid> <pid> Unassign program from revision
 
-  patches list <pid>               List patch sets for a program
-  patches create <pid> <files...>  Create patch set with files
-  patches download <pid> [path]    Download latest patch set
+  patches list <rev_id>              List revision patches
+  patches create <rev_id> <subject> Create a revision patch
+  patches show <patch_id>           Show patch detail
+  patches upload <patch_id> <file>  Upload file to patch
+  patches note <patch_id> <msg>     Add note to patch
+  patches link-run <patch_id> <rid> Link test run to patch
+  patches submit <patch_id>         Submit patch for review
+  patches apply <patch_id>          Apply patch (product owner)
+  patches reject <patch_id> <reason> Reject patch with reason
+  patches resubmit <patch_id>       Resubmit as new version
+  patches sync <patch_id>           Sync email notes
+  patches program-list <pid>        List program patch sets (legacy)
+  patches program-create <pid> <f>  Create program patch set (legacy)
+  patches download <pid> [path]     Download program patch set
 
   stations list               List stations
   stations create ...         Create a station
@@ -902,9 +913,20 @@ var commandRegistry = []cmdDef{
 	{"revision-programs list", "GET", "/revisions/:rid/programs", "List programs assigned to revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, nil},
 	{"revision-programs assign", "POST", "/revisions/:rid/programs/:pid", "Assign program to revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"program_id", "uuid", true, "Program ID"}}, nil, nil},
 	{"revision-programs unassign", "DELETE", "/revisions/:rid/programs/:pid", "Unassign program from revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"program_id", "uuid", true, "Program ID"}}, nil, nil},
-	{"patches list", "GET", "/programs/:pid/patches", "List patch sets for program", []paramSchema{{"program_id", "uuid", true, "Program ID"}}, nil, nil},
-	{"patches create", "POST", "/programs/:pid/patches", "Create patch set", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"files", "path[]", true, "Patch files"}}, nil, nil},
-	{"patches download", "GET", "/programs/:pid/patches/download", "Download latest patch set", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"path", "path", false, "Destination path"}}, nil, nil},
+	{"patches list", "GET", "/revisions/:rid/patches", "List revision patches", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, []string{"patches create <revision_id> <subject>", "patches show <patch_id>"}},
+	{"patches create", "POST", "/revisions/:rid/patches", "Create revision patch", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"subject", "string", true, "Patch subject"}, {"body", "string", false, "Patch body"}}, nil, []string{"patches upload <patch_id> <file>", "patches note <patch_id> <msg>", "patches submit <patch_id>"}},
+	{"patches show", "GET", "/patches/:id", "Show patch detail", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}}, nil, nil},
+	{"patches upload", "POST", "/patches/:id/files", "Upload file to patch", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}, {"file", "path", true, "File to upload"}, {"replaces_file_id", "uuid", false, "ID of revision file this replaces"}}, nil, nil},
+	{"patches note", "POST", "/patches/:id/notes", "Add note to patch", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}, {"body", "string", true, "Note message"}}, nil, nil},
+	{"patches link-run", "POST", "/patches/:id/runs", "Link test run to patch", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}, {"test_run_id", "uuid", true, "Test run ID"}}, nil, nil},
+	{"patches submit", "POST", "/patches/:id/submit", "Submit patch for review", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}}, nil, nil},
+	{"patches apply", "POST", "/patches/:id/apply", "Apply patch (merges files into revision)", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}}, nil, nil},
+	{"patches reject", "POST", "/patches/:id/reject", "Reject patch with reason", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}, {"reason", "string", true, "Rejection reason"}}, nil, nil},
+	{"patches resubmit", "POST", "/patches/:id/resubmit", "Resubmit as new version", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}}, nil, nil},
+	{"patches sync", "POST", "/patches/:id/sync", "Sync email notes to patch", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}}, nil, nil},
+	{"patches program-list", "GET", "/programs/:pid/patches", "List program patch sets (legacy)", []paramSchema{{"program_id", "uuid", true, "Program ID"}}, nil, nil},
+	{"patches program-create", "POST", "/programs/:pid/patches", "Create program patch set (legacy)", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"files", "path[]", true, "Patch files"}}, nil, nil},
+	{"patches download", "GET", "/programs/:pid/patches/download", "Download program patch set", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"path", "path", false, "Destination path"}}, nil, nil},
 	{"station-access list", "GET", "/stations/:sid/access", "List station access grants", []paramSchema{{"station_id", "uuid", true, "Station ID"}}, nil, nil},
 	{"station-access grant", "POST", "/stations/:sid/access", "Grant org access to station", []paramSchema{{"station_id", "uuid", true, "Station ID"}, {"org_id", "uuid", true, "Org ID"}}, nil, nil},
 	{"station-access revoke", "DELETE", "/stations/:sid/access/:oid", "Revoke station access", []paramSchema{{"station_id", "uuid", true, "Station ID"}, {"org_id", "uuid", true, "Org ID"}}, nil, nil},

@@ -256,15 +256,37 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "patches":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, download")
+			return fmt.Errorf("subcommand required: list, create, download, show, upload, note, link-run, submit, apply, reject, resubmit, sync")
 		}
 		switch args[0] {
 		case "list", "ls":
-			return cmdPatchList(c, args[1:])
+			return cmdRevPatchList(c, args[1:])
 		case "create":
-			return cmdPatchCreate(c, args[1:])
+			return cmdRevPatchCreate(c, args[1:])
+		case "show":
+			return cmdRevPatchShow(c, args[1:])
+		case "upload":
+			return cmdRevPatchUpload(c, args[1:])
+		case "note":
+			return cmdRevPatchNote(c, args[1:])
+		case "link-run":
+			return cmdRevPatchLinkRun(c, args[1:])
+		case "submit":
+			return cmdRevPatchSubmit(c, args[1:])
+		case "apply":
+			return cmdRevPatchApply(c, args[1:])
+		case "reject":
+			return cmdRevPatchReject(c, args[1:])
+		case "resubmit":
+			return cmdRevPatchResubmit(c, args[1:])
+		case "sync":
+			return cmdRevPatchSync(c, args[1:])
 		case "download", "dl":
 			return cmdPatchDownload(c, args[1:])
+		case "program-list":
+			return cmdPatchList(c, args[1:])
+		case "program-create":
+			return cmdPatchCreate(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: patches %s", args[0])
 		}
@@ -1856,6 +1878,176 @@ func cmdReleaseDownloadBinary(c *client, args []string) error {
 }
 
 // --- Patch Sets ---
+
+// --- Revision Patches ---
+
+func cmdRevPatchList(c *client, args []string) error {
+	revID, err := needArg(args, 0, "revision ID")
+	if err != nil {
+		return fmt.Errorf("usage: patches list <revision_id>")
+	}
+	data, err := c.get("/revisions/" + revID + "/patches")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRevPatchCreate(c *client, args []string) error {
+	revID, err := needArg(args, 0, "revision ID")
+	if err != nil {
+		return fmt.Errorf("usage: patches create <revision_id> <subject> [--body <text>]")
+	}
+	subject, err := needArg(args, 1, "subject")
+	if err != nil {
+		return fmt.Errorf("usage: patches create <revision_id> <subject> [--body <text>]")
+	}
+	body := flagVal(os.Args, "--body")
+	data, err := c.post("/revisions/"+revID+"/patches", map[string]string{
+		"subject": subject,
+		"body":    body,
+	})
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "patches upload <patch_id> <file>", "patches note <patch_id> <message>", "patches submit <patch_id>")
+	return nil
+}
+
+func cmdRevPatchShow(c *client, args []string) error {
+	id, err := needArg(args, 0, "patch ID")
+	if err != nil {
+		return fmt.Errorf("usage: patches show <patch_id>")
+	}
+	data, err := c.get("/patches/" + id)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRevPatchUpload(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: patches upload <patch_id> <file> [--replaces <file_id>]")
+	}
+	patchID := args[0]
+	filePath := args[1]
+	replacesID := flagVal(os.Args, "--replaces")
+	extraFields := []string{}
+	if replacesID != "" {
+		extraFields = append(extraFields, "replaces_file_id", replacesID)
+	}
+	data, err := c.uploadFile("/patches/"+patchID+"/files", "file", filePath, "", extraFields...)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRevPatchNote(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: patches note <patch_id> <message>")
+	}
+	patchID := args[0]
+	message := strings.Join(args[1:], " ")
+	data, err := c.post("/patches/"+patchID+"/notes", map[string]string{
+		"body": message,
+	})
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRevPatchLinkRun(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: patches link-run <patch_id> <run_id>")
+	}
+	patchID := args[0]
+	runID := args[1]
+	data, err := c.post("/patches/"+patchID+"/runs", map[string]string{
+		"test_run_id": runID,
+	})
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRevPatchSubmit(c *client, args []string) error {
+	id, err := needArg(args, 0, "patch ID")
+	if err != nil {
+		return fmt.Errorf("usage: patches submit <patch_id>")
+	}
+	data, err := c.post("/patches/"+id+"/submit", nil)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRevPatchApply(c *client, args []string) error {
+	id, err := needArg(args, 0, "patch ID")
+	if err != nil {
+		return fmt.Errorf("usage: patches apply <patch_id>")
+	}
+	data, err := c.post("/patches/"+id+"/apply", nil)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRevPatchReject(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: patches reject <patch_id> <reason>")
+	}
+	patchID := args[0]
+	reason := strings.Join(args[1:], " ")
+	data, err := c.post("/patches/"+patchID+"/reject", map[string]string{
+		"reason": reason,
+	})
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdRevPatchResubmit(c *client, args []string) error {
+	id, err := needArg(args, 0, "patch ID")
+	if err != nil {
+		return fmt.Errorf("usage: patches resubmit <patch_id>")
+	}
+	data, err := c.post("/patches/"+id+"/resubmit", nil)
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "patches upload <new_patch_id> <file>", "patches submit <new_patch_id>")
+	return nil
+}
+
+func cmdRevPatchSync(c *client, args []string) error {
+	id, err := needArg(args, 0, "patch ID")
+	if err != nil {
+		return fmt.Errorf("usage: patches sync <patch_id>")
+	}
+	// For now, sync reads from a local mailbox file (future: IMAP)
+	// This endpoint accepts notes from the client
+	fmt.Fprintf(os.Stderr, "Email sync for patch %s\n", id)
+	fmt.Fprintf(os.Stderr, "Configure email: anandfactory patches email-config\n")
+	fmt.Fprintf(os.Stderr, "Sync not yet implemented — use 'patches note' to add notes manually\n")
+	return nil
+}
+
+// --- Program Patches (legacy) ---
 
 func cmdPatchList(c *client, args []string) error {
 	progID, err := needArg(args, 0, "program ID")
