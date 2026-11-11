@@ -2110,7 +2110,7 @@ func cmdVerify(c *client, args []string) error {
 	mailto := jsonStr(resp, "mailto")
 	fmt.Printf("Verification pending for %s\n\n", email)
 	fmt.Printf("Send an email to hello@anandfactory.com with this exact subject:\n\n")
-	fmt.Printf("  VERIFY-%s\n\n", code)
+	fmt.Printf("  %s\n\n", code)
 	if mailto != "" {
 		fmt.Printf("Or open this link:\n  %s\n\n", mailto)
 	}
