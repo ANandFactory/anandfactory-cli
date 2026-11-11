@@ -1367,11 +1367,11 @@ func cmdRunLint(args []string) error {
 
 	// Release linking
 	appHash, _ := m["app_hash"].(string)
-	fwHash, _ := m["fw_hash"].(string)
+	fwHashCompat, _ := m["fw_hash"].(string)
 	releaseID, _ := m["program_release_id"].(string)
 	releaseVer, _ := m["release_version"].(string)
-	if appHash == "" && fwHash == "" && releaseID == "" && releaseVer == "" {
-		warnings = append(warnings, "no \"program_release_id\", \"app_hash\", \"fw_hash\", or \"release_version\" — Release column will be empty. Preferred: add \"program_release_id\" from the download response.")
+	if appHash == "" && fwHashCompat == "" && releaseID == "" && releaseVer == "" {
+		warnings = append(warnings, "no \"program_release_id\", \"app_hash\", or \"release_version\" — Release column will be empty. Preferred: add \"program_release_id\" from the download response.")
 	}
 
 	// Hardware IDs type check
