@@ -256,7 +256,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "patches":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, download, show, upload, note, link-run, submit, apply, reject, resubmit, sync")
+			return fmt.Errorf("subcommand required: list, create, show, upload, note, link-run, submit, apply, reject, resubmit, sync, email-config")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -281,6 +281,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdRevPatchResubmit(c, args[1:])
 		case "sync":
 			return cmdRevPatchSync(c, args[1:])
+		case "email-config":
+			return cmdRevPatchEmailConfig(args[1:])
 		case "download", "dl":
 			return cmdPatchDownload(c, args[1:])
 		case "program-list":
@@ -2037,14 +2039,14 @@ func cmdRevPatchResubmit(c *client, args []string) error {
 func cmdRevPatchSync(c *client, args []string) error {
 	id, err := needArg(args, 0, "patch ID")
 	if err != nil {
-		return fmt.Errorf("usage: patches sync <patch_id>")
+		return fmt.Errorf("usage: patches sync <patch_id>\n  Configure first: patches email-config <patch_id> --imap-server <host> --user <email> --password <pass> --thread-id <msg-id>")
 	}
-	// For now, sync reads from a local mailbox file (future: IMAP)
-	// This endpoint accepts notes from the client
-	fmt.Fprintf(os.Stderr, "Email sync for patch %s\n", id)
-	fmt.Fprintf(os.Stderr, "Configure email: anandfactory patches email-config\n")
-	fmt.Fprintf(os.Stderr, "Sync not yet implemented — use 'patches note' to add notes manually\n")
-	return nil
+	configs := loadEmailConfigs()
+	cfg, ok := configs[id]
+	if !ok {
+		return fmt.Errorf("no email config for patch %s\n  Run: patches email-config %s --imap-server <host> --user <email> --password <pass> --thread-id <msg-id>", id, id)
+	}
+	return imapSyncPatch(c, id, cfg)
 }
 
 // --- Program Patches (legacy) ---

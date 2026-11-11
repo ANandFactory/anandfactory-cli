@@ -149,7 +149,8 @@ Commands:
   patches apply <patch_id>          Apply patch (product owner)
   patches reject <patch_id> <reason> Reject patch with reason
   patches resubmit <patch_id>       Resubmit as new version
-  patches sync <patch_id>           Sync email notes
+  patches sync <patch_id>           Sync email thread → patch notes (IMAP)
+  patches email-config <pid> ...    Configure IMAP creds for a patch
   patches program-list <pid>        List program patch sets (legacy)
   patches program-create <pid> <f>  Create program patch set (legacy)
   patches download <pid> [path]     Download program patch set
@@ -923,7 +924,8 @@ var commandRegistry = []cmdDef{
 	{"patches apply", "POST", "/patches/:id/apply", "Apply patch (merges files into revision)", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}}, nil, nil},
 	{"patches reject", "POST", "/patches/:id/reject", "Reject patch with reason", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}, {"reason", "string", true, "Rejection reason"}}, nil, nil},
 	{"patches resubmit", "POST", "/patches/:id/resubmit", "Resubmit as new version", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}}, nil, nil},
-	{"patches sync", "POST", "/patches/:id/sync", "Sync email notes to patch", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}}, nil, nil},
+	{"patches sync", "POST", "/patches/:id/sync", "Sync email thread to patch notes via IMAP (requires email-config)", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}}, nil, []string{"patches email-config <patch_id> --imap-server <host> --user <email> --password <pass> --thread-id <msg-id>"}},
+	{"patches email-config", "LOCAL", "", "Configure IMAP credentials for a patch (stored locally)", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}, {"imap_server", "string", true, "IMAP server hostname"}, {"imap_port", "int", false, "IMAP port (default 993)"}, {"user", "string", true, "Email address"}, {"password", "string", true, "Email password or app password"}, {"thread_id", "string", false, "Email Message-ID to track"}, {"folder", "string", false, "IMAP folder (default INBOX)"}}, nil, nil},
 	{"patches program-list", "GET", "/programs/:pid/patches", "List program patch sets (legacy)", []paramSchema{{"program_id", "uuid", true, "Program ID"}}, nil, nil},
 	{"patches program-create", "POST", "/programs/:pid/patches", "Create program patch set (legacy)", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"files", "path[]", true, "Patch files"}}, nil, nil},
 	{"patches download", "GET", "/programs/:pid/patches/download", "Download program patch set", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"path", "path", false, "Destination path"}}, nil, nil},
