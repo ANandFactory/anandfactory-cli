@@ -92,7 +92,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "files":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, upload, update, download, package, delete")
+			return fmt.Errorf("subcommand required: list, upload, update, download, package, downloads, delete")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -105,6 +105,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdFileDownload(c, args[1:])
 		case "package", "pkg":
 			return cmdFilePackage(c, args[1:])
+		case "downloads":
+			return cmdFileDownloadLogs(c, args[1:])
 		case "delete", "rm":
 			return cmdFileDelete(c, args[1:])
 		default:
@@ -296,7 +298,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "orgs":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, get, regen, delete")
+			return fmt.Errorf("subcommand required: list, create, get, regen, logo, delete")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -307,6 +309,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdOrgGet(c, args[1:])
 		case "regen":
 			return cmdOrgRegen(c, args[1:])
+		case "logo":
+			return cmdOrgLogoUpload(c, args[1:])
 		case "delete", "rm":
 			return cmdOrgDelete(c, args[1:])
 		default:
@@ -768,6 +772,19 @@ func cmdFileDelete(c *client, args []string) error {
 		return fmt.Errorf("usage: files delete <file_id>")
 	}
 	data, err := c.del("/revision-files/" + id)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdFileDownloadLogs(c *client, args []string) error {
+	revID, err := needArg(args, 0, "revision ID")
+	if err != nil {
+		return fmt.Errorf("usage: files downloads <revision_id>")
+	}
+	data, err := c.get("/revisions/" + revID + "/files/downloads")
 	if err != nil {
 		return err
 	}
@@ -1306,6 +1323,10 @@ func cmdRunLint(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: runs lint <manifest.json> [<results.json>]")
 	}
+
+	const schemaVersion = "2.0"
+	fmt.Fprintf(os.Stderr, "Schema version: %s\n\n", schemaVersion)
+
 	data, err := os.ReadFile(args[0])
 	if err != nil {
 		return fmt.Errorf("read %s: %w", args[0], err)
@@ -1316,7 +1337,7 @@ func cmdRunLint(args []string) error {
 		os.Exit(1)
 	}
 
-	var errors, warnings []string
+	var errors, warnings, migrations []string
 	stage, _ := m["stage"].(string)
 
 	// Required fields for all stages
@@ -1370,8 +1391,14 @@ func cmdRunLint(args []string) error {
 	fwHashCompat, _ := m["fw_hash"].(string)
 	releaseID, _ := m["program_release_id"].(string)
 	releaseVer, _ := m["release_version"].(string)
+	if fwHashCompat != "" {
+		migrations = append(migrations, "MIGRATE  \"fw_hash\" is deprecated since schema v2.0 — rename to \"app_hash\" (server still accepts fw_hash as fallback)")
+	}
 	if appHash == "" && fwHashCompat == "" && releaseID == "" && releaseVer == "" {
 		warnings = append(warnings, "no \"program_release_id\", \"app_hash\", or \"release_version\" — Release column will be empty. Preferred: add \"program_release_id\" from the download response.")
+	}
+	if releaseID == "" && (appHash != "" || fwHashCompat != "" || releaseVer != "") {
+		warnings = append(warnings, "prefer \"program_release_id\" over app_hash/release_version for unambiguous release linking")
 	}
 
 	// Hardware IDs type check
@@ -1392,6 +1419,17 @@ func cmdRunLint(args []string) error {
 	// Program ID
 	if _, ok := m["program_id"]; !ok && !isProvision {
 		warnings = append(warnings, "missing \"program_id\" — server auto-detects from stage name, but explicit is more reliable")
+	}
+
+	// Detect other deprecated v1.x field names
+	if _, ok := m["artifact_id"]; ok {
+		migrations = append(migrations, "MIGRATE  \"artifact_id\" was removed in schema v2.0 — use \"program_release_id\" instead")
+	}
+	if _, ok := m["phase"]; ok {
+		migrations = append(migrations, "MIGRATE  \"phase\" was renamed in schema v2.0 — use \"stage\" instead")
+	}
+	if _, ok := m["phase_id"]; ok {
+		migrations = append(migrations, "MIGRATE  \"phase_id\" was renamed in schema v2.0 — use \"program_id\" instead")
 	}
 
 	// Lint results file if provided
@@ -1434,8 +1472,8 @@ func cmdRunLint(args []string) error {
 		}
 	}
 
-	if len(errors) == 0 && len(warnings) == 0 {
-		fmt.Println("OK  manifest is valid")
+	if len(errors) == 0 && len(warnings) == 0 && len(migrations) == 0 {
+		fmt.Println("OK  manifest is valid (schema v" + schemaVersion + ")")
 		return nil
 	}
 	for _, e := range errors {
@@ -1444,9 +1482,16 @@ func cmdRunLint(args []string) error {
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "WARN   %s\n", w)
 	}
+	for _, mg := range migrations {
+		fmt.Fprintf(os.Stderr, "%s\n", mg)
+	}
 	if len(errors) > 0 {
-		fmt.Fprintf(os.Stderr, "\n%d error(s), %d warning(s)\n", len(errors), len(warnings))
+		fmt.Fprintf(os.Stderr, "\n%d error(s), %d warning(s), %d migration(s)\n", len(errors), len(warnings), len(migrations))
 		os.Exit(1)
+	}
+	if len(migrations) > 0 {
+		fmt.Fprintf(os.Stderr, "\n%d migration(s), %d warning(s) — upload will succeed but update your manifest to schema v%s\n", len(migrations), len(warnings), schemaVersion)
+		os.Exit(0)
 	}
 	fmt.Fprintf(os.Stderr, "\n%d warning(s), 0 errors — upload will succeed but some portal columns may be empty\n", len(warnings))
 	return nil
@@ -1457,6 +1502,22 @@ func cmdRunTemplate(args []string) error {
 	if len(args) > 0 {
 		stage = strings.ToLower(args[0])
 	}
+
+	const schemaVersion = "2.0"
+	fmt.Println("# Manifest Schema v" + schemaVersion)
+	fmt.Println("#")
+	fmt.Println("# Migration notes (v1.x → v2.0):")
+	fmt.Println("#   fw_hash          → app_hash           (server still accepts fw_hash as fallback)")
+	fmt.Println("#   artifact_id      → program_release_id (artifacts merged into releases)")
+	fmt.Println("#   phase / phase_id → stage / program_id (phases renamed to programs)")
+	fmt.Println("#")
+	fmt.Println("# Preferred release linking (best → fallback):")
+	fmt.Println("#   1. program_release_id  — exact, from download response")
+	fmt.Println("#   2. release_version     — resolved by server, must be unique per program")
+	fmt.Println("#   3. app_hash            — resolved by server, must match a known release")
+	fmt.Println("#")
+	fmt.Println("# Run 'runs lint <manifest.json>' to validate before uploading.")
+	fmt.Println()
 
 	templates := map[string]string{
 		"provision": `{
@@ -1624,6 +1685,20 @@ func cmdOrgDelete(c *client, args []string) error {
 		return fmt.Errorf("usage: orgs delete <org_id>")
 	}
 	data, err := c.del("/orgs/" + id)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdOrgLogoUpload(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: orgs logo <org_id> <logo_file>")
+	}
+	orgID := args[0]
+	logoFile := args[1]
+	data, err := c.uploadFile("/orgs/"+orgID+"/logo", "logo", logoFile, "")
 	if err != nil {
 		return err
 	}

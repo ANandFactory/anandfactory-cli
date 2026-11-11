@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const cliVersion = "0.6.0"
+const cliVersion = "0.7.0"
 
 type client struct {
 	baseURL    string
@@ -132,6 +132,7 @@ Commands:
   files update <id> ...       Update file metadata (part, phase, description)
   files download <id> [path]  Download a revision file
   files package <rid> [zip]   Download filtered files as ZIP (part=/phase=/category=)
+  files downloads <rid>       List file download logs for a revision
   files delete <id>           Delete a revision file
 
   revision-programs list <rid>          List programs for a revision
@@ -159,6 +160,8 @@ Commands:
 
   runs list [--station <id>]  List test runs
   runs get <sid> <rid>        Get test run detail
+  runs lint <manifest.json>   Lint manifest against schema v2.0
+  runs template [stage]       Show manifest template with migration notes
 
   program-releases list       List program releases
   program-releases get <id>   Get program release detail
@@ -168,6 +171,7 @@ Commands:
   orgs create <name>          Create an organization
   orgs get <id>               Get organization detail
   orgs regen <id>             Regenerate org token
+  orgs logo <id> <file>       Upload org logo
   orgs delete <id>            Delete an organization
 
   devices list [--product <id>]                 List devices
@@ -875,6 +879,8 @@ var commandRegistry = []cmdDef{
 	{"stations download", "GET", "/stations/:id/download/:target", "Download built binary (zip)", []paramSchema{{"id", "uuid", true, "Station ID"}, {"target", "string", false, "Build target (default: auto-detect from OS)"}}, nil, nil},
 	{"stations build-config", "GET", "/stations/:id/build-config", "Get build config for CLI-side builds", []paramSchema{{"id", "uuid", true, "Station ID"}}, nil, nil},
 	{"runs list", "GET", "/runs", "List test runs", nil, []paramSchema{{"--station", "uuid", false, "Filter by station ID"}}, []string{"runs get <station_id> <run_id>"}},
+	{"runs lint", "", "", "Lint manifest.json against schema v2.0 (offline)", []paramSchema{{"manifest", "path", true, "Path to manifest.json"}, {"results", "path", false, "Path to results.json"}}, nil, nil},
+	{"runs template", "", "", "Show manifest template with v1→v2 migration notes", []paramSchema{{"stage", "string", false, "Stage name (fct, provision, system, acoustic, slt, rf)"}}, nil, nil},
 	{"program-releases list", "GET", "/program-releases", "List program releases", nil, nil, []string{"program-releases get <id>", "program-releases runs <id>"}},
 	{"program-releases get", "GET", "/program-releases/:id", "Get program release detail", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, []string{"program-releases runs <id>"}},
 	{"program-releases runs", "GET", "/program-releases/:id/runs", "List test runs for a release", []paramSchema{{"id", "uuid", true, "Release ID"}}, []paramSchema{{"--verdict", "string", false, "Filter: PASS or FAIL"}}, nil},
@@ -882,6 +888,7 @@ var commandRegistry = []cmdDef{
 	{"orgs create", "POST", "/orgs", "Create organization", []paramSchema{{"name", "string", true, "Org name"}}, nil, []string{"access grant <product_id> <org_id>", "stations create ..."}},
 	{"orgs get", "GET", "/orgs/:id", "Get org detail", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
 	{"orgs regen", "POST", "/orgs/:id/regen", "Regenerate org token", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
+	{"orgs logo", "POST", "/orgs/:id/logo", "Upload org logo", []paramSchema{{"id", "uuid", true, "Org ID"}, {"file", "path", true, "Logo image file"}}, nil, nil},
 	{"orgs delete", "DELETE", "/orgs/:id", "Delete organization", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
 	{"roles list", "GET", "/roles", "List RBAC roles", nil, nil, []string{"roles get <id>"}},
 	{"roles get", "GET", "/roles/:id", "Get role detail", []paramSchema{{"id", "uuid", true, "Role ID"}}, nil, nil},
@@ -890,6 +897,7 @@ var commandRegistry = []cmdDef{
 	{"files update", "PATCH", "/revision-files/:id", "Update file metadata", []paramSchema{{"id", "uint", true, "File ID"}, {"part", "string", false, "Part name"}, {"phase", "string", false, "Phase"}, {"description", "string", false, "Description"}, {"category", "string", false, "Category"}}, nil, nil},
 	{"files download", "GET", "/revision-files/:id/download", "Download revision file", []paramSchema{{"id", "uuid", true, "File ID"}, {"path", "path", false, "Destination path"}}, nil, nil},
 	{"files package", "GET", "/revisions/:rid/files/download", "Download filtered files as ZIP", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"output", "path", false, "Output ZIP path"}, {"part", "string", false, "Filter by part"}, {"phase", "string", false, "Filter by phase"}, {"category", "string", false, "Filter by category"}}, nil, nil},
+	{"files downloads", "GET", "/revisions/:rid/files/downloads", "List file download logs", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, nil},
 	{"files delete", "DELETE", "/revision-files/:id", "Delete revision file", []paramSchema{{"id", "uuid", true, "File ID"}}, nil, nil},
 	{"revision-programs list", "GET", "/revisions/:rid/programs", "List programs assigned to revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, nil},
 	{"revision-programs assign", "POST", "/revisions/:rid/programs/:pid", "Assign program to revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"program_id", "uuid", true, "Program ID"}}, nil, nil},
