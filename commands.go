@@ -77,15 +77,15 @@ func dispatch(c *client, cmd string, args []string) error {
 		}
 		switch args[0] {
 		case "list", "ls":
-			return cmdPhaseList(c, args[1:])
+			return cmdProgramList(c, args[1:])
 		case "create":
-			return cmdPhaseCreate(c, args[1:])
+			return cmdProgramCreate(c, args[1:])
 		case "get":
-			return cmdPhaseGet(c, args[1:])
+			return cmdProgramGet(c, args[1:])
 		case "update":
-			return cmdPhaseUpdate(c, args[1:])
+			return cmdProgramUpdate(c, args[1:])
 		case "delete", "rm":
-			return cmdPhaseDelete(c, args[1:])
+			return cmdProgramDelete(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: programs %s", args[0])
 		}
@@ -595,9 +595,9 @@ func cmdRevisionDelete(c *client, args []string) error {
 	return nil
 }
 
-// --- Phases ---
+// --- Programs ---
 
-func cmdPhaseList(c *client, args []string) error {
+func cmdProgramList(c *client, args []string) error {
 	id, err := needArg(args, 0, "product ID")
 	if err != nil {
 		return fmt.Errorf("usage: programs list <product_id>")
@@ -610,7 +610,7 @@ func cmdPhaseList(c *client, args []string) error {
 	return nil
 }
 
-func cmdPhaseCreate(c *client, args []string) error {
+func cmdProgramCreate(c *client, args []string) error {
 	if len(args) < 3 {
 		return fmt.Errorf("usage: programs create <product_id> <name> <build_cmd> [key=value ...]\n  keys: repo_url, repo_ref")
 	}
@@ -636,7 +636,7 @@ func cmdPhaseCreate(c *client, args []string) error {
 	return nil
 }
 
-func cmdPhaseGet(c *client, args []string) error {
+func cmdProgramGet(c *client, args []string) error {
 	id, err := needArg(args, 0, "program ID")
 	if err != nil {
 		return fmt.Errorf("usage: programs get <program_id>")
@@ -649,7 +649,7 @@ func cmdPhaseGet(c *client, args []string) error {
 	return nil
 }
 
-func cmdPhaseUpdate(c *client, args []string) error {
+func cmdProgramUpdate(c *client, args []string) error {
 	id, err := needArg(args, 0, "program ID")
 	if err != nil {
 		return fmt.Errorf("usage: programs update <program_id> [name=<val>] [build_cmd=<val>] [repo_url=<val>] [repo_ref=<val>]")
@@ -677,7 +677,7 @@ func cmdPhaseUpdate(c *client, args []string) error {
 	return nil
 }
 
-func cmdPhaseDelete(c *client, args []string) error {
+func cmdProgramDelete(c *client, args []string) error {
 	id, err := needArg(args, 0, "program ID")
 	if err != nil {
 		return fmt.Errorf("usage: programs delete <program_id>")
@@ -1057,11 +1057,11 @@ func cmdProgramReleaseRuns(c *client, args []string) error {
 // --- Releases ---
 
 func cmdReleaseList(c *client, args []string) error {
-	phaseID, err := needArg(args, 0, "program ID")
+	programID, err := needArg(args, 0, "program ID")
 	if err != nil {
 		return fmt.Errorf("usage: releases list <program_id>")
 	}
-	data, err := c.get("/programs/" + phaseID + "/releases")
+	data, err := c.get("/programs/" + programID + "/releases")
 	if err != nil {
 		return err
 	}
@@ -1169,11 +1169,11 @@ func cmdReleaseDelete(c *client, args []string) error {
 }
 
 func cmdReleaseLatest(c *client, args []string) error {
-	phaseID, err := needArg(args, 0, "program ID")
+	programID, err := needArg(args, 0, "program ID")
 	if err != nil {
 		return fmt.Errorf("usage: releases latest <program_id>")
 	}
-	data, err := c.get("/programs/" + phaseID + "/releases/latest")
+	data, err := c.get("/programs/" + programID + "/releases/latest")
 	if err != nil {
 		return err
 	}
