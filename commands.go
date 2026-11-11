@@ -2051,22 +2051,30 @@ func cmdWhoami(c *client) error {
 	var me map[string]any
 	json.Unmarshal(data, &me)
 
+	id := jsonStr(me, "access_token_id")
 	email := jsonStr(me, "email")
 	verified, _ := me["verified"].(bool)
-	id := jsonStr(me, "id")
 
-	fmt.Printf("Access Token: %s\n", id)
-	if email != "" {
-		status := "not verified"
-		if verified {
-			status = "verified"
-		}
-		fmt.Printf("Email:        %s (%s)\n", email, status)
-	} else {
-		fmt.Printf("Email:        (not set)\n")
+	if orgRaw, ok := me["org"].(map[string]any); ok {
+		fmt.Printf("Org:          %s\n", jsonStr(orgRaw, "name"))
 	}
-	if !verified {
-		fmt.Printf("\nTo verify: anandfactory verify <your-email>\n")
+	if adminRaw, ok := me["admin"].(map[string]any); ok {
+		fmt.Printf("Admin:        %s\n", jsonStr(adminRaw, "name"))
+	}
+	if id != "" {
+		fmt.Printf("Access Token: %s\n", id)
+		if email != "" {
+			status := "not verified"
+			if verified {
+				status = "verified"
+			}
+			fmt.Printf("Email:        %s (%s)\n", email, status)
+		} else {
+			fmt.Printf("Email:        (not set)\n")
+		}
+		if !verified {
+			fmt.Printf("\nTo verify (optional): anandfactory verify <your-email>\n")
+		}
 	}
 	return nil
 }
