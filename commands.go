@@ -254,9 +254,14 @@ func dispatch(c *client, cmd string, args []string) error {
 			return fmt.Errorf("unknown subcommand: roles %s", args[0])
 		}
 
+	case "whoami":
+		return cmdWhoami(c)
+	case "verify":
+		return cmdVerify(c, args)
+
 	case "patches":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, show, upload, note, link-run, submit, apply, reject, resubmit, sync, email-config")
+			return fmt.Errorf("subcommand required: list, create, show, upload, note, link-run, submit, apply, reject, resubmit")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -279,10 +284,6 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdRevPatchReject(c, args[1:])
 		case "resubmit":
 			return cmdRevPatchResubmit(c, args[1:])
-		case "sync":
-			return cmdRevPatchSync(c, args[1:])
-		case "email-config":
-			return cmdRevPatchEmailConfig(args[1:])
 		case "download", "dl":
 			return cmdPatchDownload(c, args[1:])
 		case "program-list":
@@ -2036,17 +2037,85 @@ func cmdRevPatchResubmit(c *client, args []string) error {
 	return nil
 }
 
-func cmdRevPatchSync(c *client, args []string) error {
-	id, err := needArg(args, 0, "patch ID")
+// --- Identity ---
+
+func cmdWhoami(c *client) error {
+	data, err := c.get("/me")
 	if err != nil {
-		return fmt.Errorf("usage: patches sync <patch_id>\n  Configure first: patches email-config <patch_id> --imap-server <host> --user <email> --password <pass> --thread-id <msg-id>")
+		return err
 	}
-	configs := loadEmailConfigs()
-	cfg, ok := configs[id]
-	if !ok {
-		return fmt.Errorf("no email config for patch %s\n  Run: patches email-config %s --imap-server <host> --user <email> --password <pass> --thread-id <msg-id>", id, id)
+	if c.jsonOutput {
+		c.printJSON(data)
+		return nil
 	}
-	return imapSyncPatch(c, id, cfg)
+	var me map[string]any
+	json.Unmarshal(data, &me)
+
+	email := jsonStr(me, "email")
+	verified, _ := me["verified"].(bool)
+	id := jsonStr(me, "id")
+
+	fmt.Printf("Access Token: %s\n", id)
+	if email != "" {
+		status := "not verified"
+		if verified {
+			status = "verified"
+		}
+		fmt.Printf("Email:        %s (%s)\n", email, status)
+	} else {
+		fmt.Printf("Email:        (not set)\n")
+	}
+	if !verified {
+		fmt.Printf("\nTo verify: anandfactory verify <your-email>\n")
+	}
+	return nil
+}
+
+func cmdVerify(c *client, args []string) error {
+	if len(args) > 0 {
+		email := args[0]
+		data, err := c.patch("/me/email", map[string]string{"email": email})
+		if err != nil {
+			return err
+		}
+		if c.jsonOutput {
+			c.printJSON(data)
+		} else {
+			fmt.Printf("Email set to %s\n", email)
+		}
+	}
+
+	data, err := c.get("/me/verify")
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printJSON(data)
+		return nil
+	}
+	var resp map[string]any
+	json.Unmarshal(data, &resp)
+
+	if v, _ := resp["verified"].(bool); v {
+		fmt.Printf("Already verified as %s\n", jsonStr(resp, "email"))
+		return nil
+	}
+
+	email := jsonStr(resp, "email")
+	if email == "" {
+		return fmt.Errorf("no email set — run: anandfactory verify <your-email>")
+	}
+
+	code := jsonStr(resp, "verify_code")
+	mailto := jsonStr(resp, "mailto")
+	fmt.Printf("Verification pending for %s\n\n", email)
+	fmt.Printf("Send an email to hello@anandfactory.com with this exact subject:\n\n")
+	fmt.Printf("  VERIFY-%s\n\n", code)
+	if mailto != "" {
+		fmt.Printf("Or open this link:\n  %s\n\n", mailto)
+	}
+	fmt.Printf("Once sent, verification happens automatically (or ask a platform admin).\n")
+	return nil
 }
 
 // --- Program Patches (legacy) ---
