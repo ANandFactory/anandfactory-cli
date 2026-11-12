@@ -9,6 +9,13 @@ import (
 	"strings"
 )
 
+func toFloat(v any) float64 {
+	if f, ok := v.(float64); ok {
+		return f
+	}
+	return 0
+}
+
 func dispatch(c *client, cmd string, args []string) error {
 	args = stripFlags(args)
 
@@ -354,11 +361,19 @@ func cmdStats(c *client) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
-		"anandfactory products list",
-		"anandfactory stations list",
-		"anandfactory orgs list",
-	)
+	if c.jsonOutput {
+		c.printResult(data, "anandfactory products list", "anandfactory stations list", "anandfactory orgs list")
+		return nil
+	}
+	var stats map[string]any
+	json.Unmarshal(data, &stats)
+	fmt.Printf("Dashboard\n")
+	fmt.Printf("  Products:  %.0f\n", toFloat(stats["products"]))
+	fmt.Printf("  Stations:  %.0f\n", toFloat(stats["stations"]))
+	fmt.Printf("  Orgs:      %.0f\n", toFloat(stats["orgs"]))
+	fmt.Printf("  Runs:      %.0f\n", toFloat(stats["runs"]))
+	fmt.Printf("  Devices:   %.0f\n", toFloat(stats["devices"]))
+	fmt.Fprintf(os.Stderr, "\n--- next steps ---\n  anandfactory products list\n  anandfactory stations list\n  anandfactory orgs list\n")
 	return nil
 }
 
@@ -369,10 +384,22 @@ func cmdProductList(c *client) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
-		"anandfactory products get <id>",
-		"anandfactory products create <name>",
-	)
+	if c.jsonOutput {
+		c.printResult(data, "anandfactory products get <id>", "anandfactory products create <name>")
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No products found.")
+		return nil
+	}
+	var rows [][]string
+	for _, p := range items {
+		rows = append(rows, []string{truncID(jsonStr(p, "id")), jsonStr(p, "name"), jsonStr(p, "serial_prefix"), jsonStr(p, "activation_mode")})
+	}
+	c.printTable([]string{"ID", "NAME", "PREFIX", "ACTIVATION"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d product(s). Use --json for full detail.\n", len(items))
 	return nil
 }
 
@@ -538,7 +565,22 @@ func cmdRevisionList(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No revisions found.")
+		return nil
+	}
+	var rows [][]string
+	for _, r := range items {
+		rows = append(rows, []string{truncID(jsonStr(r, "id")), jsonStr(r, "name"), parseTime(jsonStr(r, "created_at"))})
+	}
+	c.printTable([]string{"ID", "NAME", "CREATED"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d revision(s). Use --json for full detail.\n", len(items))
 	return nil
 }
 
@@ -635,7 +677,22 @@ func cmdProgramList(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No programs found.")
+		return nil
+	}
+	var rows [][]string
+	for _, p := range items {
+		rows = append(rows, []string{truncID(jsonStr(p, "id")), jsonStr(p, "name"), truncStr(jsonStr(p, "build_cmd"), 40), parseTime(jsonStr(p, "created_at"))})
+	}
+	c.printTable([]string{"ID", "NAME", "BUILD_CMD", "CREATED"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d program(s). Use --json for full detail.\n", len(items))
 	return nil
 }
 
@@ -731,7 +788,22 @@ func cmdFileList(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No files found.")
+		return nil
+	}
+	var rows [][]string
+	for _, f := range items {
+		rows = append(rows, []string{jsonStr(f, "id"), jsonStr(f, "filename"), jsonStr(f, "category"), jsonStr(f, "part"), jsonStr(f, "phase")})
+	}
+	c.printTable([]string{"ID", "FILENAME", "CATEGORY", "PART", "PHASE"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d file(s). Use --json for full detail.\n", len(items))
 	return nil
 }
 
@@ -825,10 +897,22 @@ func cmdStationList(c *client) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
-		"anandfactory stations get <id>",
-		"anandfactory stations build <id> <target>",
-	)
+	if c.jsonOutput {
+		c.printResult(data, "anandfactory stations get <id>", "anandfactory stations build <id> <target>")
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No stations found.")
+		return nil
+	}
+	var rows [][]string
+	for _, s := range items {
+		rows = append(rows, []string{truncID(jsonStr(s, "id")), jsonStr(s, "location"), jsonStr(s, "operator"), parseTime(jsonStr(s, "created_at"))})
+	}
+	c.printTable([]string{"ID", "LOCATION", "OPERATOR", "CREATED"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d station(s). Use --json for full detail.\n", len(items))
 	return nil
 }
 
@@ -1062,7 +1146,22 @@ func cmdProgramReleaseList(c *client) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No program releases found.")
+		return nil
+	}
+	var rows [][]string
+	for _, r := range items {
+		rows = append(rows, []string{truncID(jsonStr(r, "id")), jsonStr(r, "version"), jsonStr(r, "status"), parseTime(jsonStr(r, "created_at"))})
+	}
+	c.printTable([]string{"ID", "VERSION", "STATUS", "CREATED"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d release(s). Use --json for full detail.\n", len(items))
 	return nil
 }
 
@@ -1108,7 +1207,22 @@ func cmdReleaseList(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No releases found.")
+		return nil
+	}
+	var rows [][]string
+	for _, r := range items {
+		rows = append(rows, []string{truncID(jsonStr(r, "id")), jsonStr(r, "version"), jsonStr(r, "status"), jsonStr(r, "build_ref"), parseTime(jsonStr(r, "created_at"))})
+	}
+	c.printTable([]string{"ID", "VERSION", "STATUS", "REF", "CREATED"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d release(s). Use --json for full detail.\n", len(items))
 	return nil
 }
 
@@ -1319,12 +1433,33 @@ func cmdRunList(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
+	bc := []string{
 		"anandfactory runs get <station_id> <run_id>",
 		"anandfactory runs list --serial <serial>",
 		"anandfactory runs list --station <station_id>",
 		"anandfactory runs list --verdict PASS",
-	)
+	}
+	if c.jsonOutput {
+		c.printResult(data, bc...)
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No test runs found.")
+		return nil
+	}
+	var rows [][]string
+	for _, r := range items {
+		verdict := jsonStr(r, "verdict")
+		serial := jsonStr(r, "serial")
+		stage := jsonStr(r, "stage")
+		p := fmt.Sprintf("%.0f", toFloat(r["passed"]))
+		f := fmt.Sprintf("%.0f", toFloat(r["failed"]))
+		rows = append(rows, []string{truncID(jsonStr(r, "id")), stage, serial, verdict, p + "/" + f, parseTime(jsonStr(r, "created_at"))})
+	}
+	c.printTable([]string{"ID", "STAGE", "SERIAL", "VERDICT", "P/F", "DATE"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d run(s). Use --json for full detail.\n", len(items))
 	return nil
 }
 
@@ -1499,7 +1634,7 @@ func cmdRunLint(args []string) error {
 	}
 
 	if len(errors) == 0 && len(warnings) == 0 && len(migrations) == 0 {
-		fmt.Println("OK  manifest is valid (schema v" + schemaVersion + ")")
+		fmt.Fprintf(os.Stderr, "OK  manifest is valid (schema v%s)\n", schemaVersion)
 		return nil
 	}
 	for _, e := range errors {
@@ -1530,20 +1665,20 @@ func cmdRunTemplate(args []string) error {
 	}
 
 	const schemaVersion = "2.0"
-	fmt.Println("# Manifest Schema v" + schemaVersion)
-	fmt.Println("#")
-	fmt.Println("# Migration notes (v1.x → v2.0):")
-	fmt.Println("#   fw_hash          → app_hash           (server still accepts fw_hash as fallback)")
-	fmt.Println("#   artifact_id      → program_release_id (artifacts merged into releases)")
-	fmt.Println("#   phase / phase_id → stage / program_id (phases renamed to programs)")
-	fmt.Println("#")
-	fmt.Println("# Preferred release linking (best → fallback):")
-	fmt.Println("#   1. program_release_id  — exact, from download response")
-	fmt.Println("#   2. release_version     — resolved by server, must be unique per program")
-	fmt.Println("#   3. app_hash            — resolved by server, must match a known release")
-	fmt.Println("#")
-	fmt.Println("# Run 'runs lint <manifest.json>' to validate before uploading.")
-	fmt.Println()
+	fmt.Fprintln(os.Stderr, "# Manifest Schema v"+schemaVersion)
+	fmt.Fprintln(os.Stderr, "#")
+	fmt.Fprintln(os.Stderr, "# Migration notes (v1.x → v2.0):")
+	fmt.Fprintln(os.Stderr, "#   fw_hash          → app_hash           (server still accepts fw_hash as fallback)")
+	fmt.Fprintln(os.Stderr, "#   artifact_id      → program_release_id (artifacts merged into releases)")
+	fmt.Fprintln(os.Stderr, "#   phase / phase_id → stage / program_id (phases renamed to programs)")
+	fmt.Fprintln(os.Stderr, "#")
+	fmt.Fprintln(os.Stderr, "# Preferred release linking (best → fallback):")
+	fmt.Fprintln(os.Stderr, "#   1. program_release_id  — exact, from download response")
+	fmt.Fprintln(os.Stderr, "#   2. release_version     — resolved by server, must be unique per program")
+	fmt.Fprintln(os.Stderr, "#   3. app_hash            — resolved by server, must match a known release")
+	fmt.Fprintln(os.Stderr, "#")
+	fmt.Fprintln(os.Stderr, "# Run 'runs lint <manifest.json>' to validate before uploading.")
+	fmt.Fprintln(os.Stderr)
 
 	templates := map[string]string{
 		"provision": `{
@@ -1662,7 +1797,22 @@ func cmdOrgList(c *client) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No organizations found.")
+		return nil
+	}
+	var rows [][]string
+	for _, o := range items {
+		rows = append(rows, []string{truncID(jsonStr(o, "id")), jsonStr(o, "name"), parseTime(jsonStr(o, "created_at"))})
+	}
+	c.printTable([]string{"ID", "NAME", "CREATED"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d org(s). Use --json for full detail.\n", len(items))
 	return nil
 }
 
@@ -1739,7 +1889,21 @@ func cmdRoleList(c *client) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No roles found.")
+		return nil
+	}
+	var rows [][]string
+	for _, r := range items {
+		rows = append(rows, []string{jsonStr(r, "id"), jsonStr(r, "name")})
+	}
+	c.printTable([]string{"ID", "NAME"}, rows)
 	return nil
 }
 
@@ -1894,7 +2058,22 @@ func cmdRevPatchList(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No patches found.")
+		return nil
+	}
+	var rows [][]string
+	for _, p := range items {
+		rows = append(rows, []string{truncID(jsonStr(p, "id")), jsonStr(p, "subject"), jsonStr(p, "status"), parseTime(jsonStr(p, "created_at"))})
+	}
+	c.printTable([]string{"ID", "SUBJECT", "STATUS", "CREATED"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d patch(es). Use --json for full detail.\n", len(items))
 	return nil
 }
 
@@ -2332,14 +2511,31 @@ func cmdStationRuns(c *client, args []string) error {
 
 func cmdDeviceList(c *client, args []string) error {
 	path := "/devices"
-	if len(args) > 0 {
+	if v := flagVal(os.Args, "--product"); v != "" {
+		path += "?product_id=" + v
+	} else if len(args) > 0 {
 		path += "?product_id=" + args[0]
 	}
 	data, err := c.get(path)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var items []map[string]any
+	json.Unmarshal(data, &items)
+	if len(items) == 0 {
+		fmt.Println("No devices found.")
+		return nil
+	}
+	var rows [][]string
+	for _, d := range items {
+		rows = append(rows, []string{truncID(jsonStr(d, "id")), jsonStr(d, "serial"), jsonStr(d, "status"), parseTime(jsonStr(d, "created_at"))})
+	}
+	c.printTable([]string{"ID", "SERIAL", "STATUS", "CREATED"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d device(s). Use --json for full detail.\n", len(items))
 	return nil
 }
 

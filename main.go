@@ -10,10 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"text/tabwriter"
 	"time"
 )
 
-const cliVersion = "0.7.0"
+const cliVersion = "0.8.0"
 
 type client struct {
 	baseURL    string
@@ -36,7 +37,7 @@ func stripGlobalFlags(args []string) []string {
 		switch a {
 		case "--org", "--url", "--token":
 			skip = true // consume the next arg (the value)
-		case "--json", "--dry-run":
+		case "--json", "--output-json", "--dry-run":
 			// no value to consume
 		default:
 			out = append(out, a)
@@ -59,6 +60,12 @@ func main() {
 		return
 	}
 	if cmd == "version" || cmd == "--version" {
+		for _, a := range os.Args {
+			if a == "--json" || a == "--output-json" {
+				fmt.Printf(`{"version":"%s"}`+"\n", cliVersion)
+				return
+			}
+		}
 		fmt.Printf("anandfactory-cli v%s\n", cliVersion)
 		return
 	}
@@ -208,11 +215,12 @@ Build targets:
   windows-arm64, darwin-amd64, darwin-arm64, all
 
 Global flags:
-  --url <url>     Server URL override
-  --token <tok>   Auth token override
-  --org <name>    Use org profile (token + URL from config)
-  --json          Machine-readable JSON output
-  --dry-run       Validate without executing (mutations only)
+  --url <url>       Server URL override
+  --token <tok>     Auth token override
+  --org <name>      Use org profile (token + URL from config)
+  --json            Machine-readable JSON output (alias: --output-json)
+  --output-json     Same as --json
+  --dry-run         Validate without executing (mutations only)
 
 Multi-org setup:
   configure --org <name> --token <tok> [--url <url>] [--default]
@@ -292,7 +300,7 @@ func newClient() (*client, error) {
 	jsonOutput := false
 	dryRun := false
 	for _, a := range os.Args {
-		if a == "--json" {
+		if a == "--json" || a == "--output-json" {
 			jsonOutput = true
 		}
 		if a == "--dry-run" {
@@ -820,7 +828,7 @@ func (c *client) downloadFile(path, destPath string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Downloaded %s (%.1f MB)\n", destPath, float64(written)/(1024*1024))
+	fmt.Fprintf(os.Stderr, "Downloaded %s (%.1f MB)\n", destPath, float64(written)/(1024*1024))
 	return nil
 }
 
@@ -834,6 +842,24 @@ func (c *client) printJSON(data []byte) {
 
 func (c *client) printResult(data []byte, breadcrumbs ...string) {
 	if c.jsonOutput {
+		if len(breadcrumbs) > 0 {
+			var wrapper map[string]any
+			if json.Unmarshal(data, &wrapper) == nil {
+				wrapper["_next"] = breadcrumbs
+				if out, err := json.MarshalIndent(wrapper, "", "  "); err == nil {
+					fmt.Println(string(out))
+					return
+				}
+			}
+			var arr []any
+			if json.Unmarshal(data, &arr) == nil {
+				envelope := map[string]any{"items": arr, "_next": breadcrumbs}
+				if out, err := json.MarshalIndent(envelope, "", "  "); err == nil {
+					fmt.Println(string(out))
+					return
+				}
+			}
+		}
 		c.printJSON(data)
 		return
 	}
@@ -844,6 +870,38 @@ func (c *client) printResult(data []byte, breadcrumbs ...string) {
 			fmt.Fprintf(os.Stderr, "  %s\n", b)
 		}
 	}
+}
+
+func (c *client) printTable(headers []string, rows [][]string) {
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, strings.Join(headers, "\t"))
+	for _, row := range rows {
+		fmt.Fprintln(w, strings.Join(row, "\t"))
+	}
+	w.Flush()
+}
+
+func truncID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+func truncStr(s string, max int) string {
+	if len(s) > max {
+		return s[:max-1] + "…"
+	}
+	return s
+}
+
+func parseTime(s string) string {
+	for _, layout := range []string{time.RFC3339, time.RFC3339Nano, "2006-01-02T15:04:05Z"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.Format("2006-01-02 15:04")
+		}
+	}
+	return s
 }
 
 // --- Schema (agent self-discovery) ---
@@ -1008,7 +1066,7 @@ func stripFlags(args []string) []string {
 			skip = true
 			continue
 		}
-		if a == "--json" || a == "--dry-run" {
+		if a == "--json" || a == "--output-json" || a == "--dry-run" {
 			continue
 		}
 		if strings.HasPrefix(a, "--") {
