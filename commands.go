@@ -261,7 +261,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "patches":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, show, upload, note, link-run, submit, apply, reject, resubmit")
+			return fmt.Errorf("subcommand required: list, create, show, upload, comment, link-run, submit, apply, reject, resubmit")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -272,8 +272,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdRevPatchShow(c, args[1:])
 		case "upload":
 			return cmdRevPatchUpload(c, args[1:])
-		case "note":
-			return cmdRevPatchNote(c, args[1:])
+		case "comment":
+			return cmdRevPatchComment(c, args[1:])
 		case "link-run":
 			return cmdRevPatchLinkRun(c, args[1:])
 		case "submit":
@@ -1914,7 +1914,7 @@ func cmdRevPatchCreate(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "patches upload <patch_id> <file>", "patches note <patch_id> <message>", "patches submit <patch_id>")
+	c.printResult(data, "patches upload <patch_id> <file>", "patches comment <patch_id> <message>", "patches submit <patch_id>")
 	return nil
 }
 
@@ -1950,13 +1950,13 @@ func cmdRevPatchUpload(c *client, args []string) error {
 	return nil
 }
 
-func cmdRevPatchNote(c *client, args []string) error {
+func cmdRevPatchComment(c *client, args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: patches note <patch_id> <message>")
+		return fmt.Errorf("usage: patches comment <patch_id> <message>")
 	}
 	patchID := args[0]
 	message := strings.Join(args[1:], " ")
-	data, err := c.post("/patches/"+patchID+"/notes", map[string]string{
+	data, err := c.post("/patches/"+patchID+"/comments", map[string]string{
 		"body": message,
 	})
 	if err != nil {
