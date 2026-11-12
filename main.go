@@ -799,7 +799,7 @@ func (c *client) uploadRun(path, manifestPath, resultsPath, reportPath string) (
 	return data, nil
 }
 
-func (c *client) downloadFile(path, destPath string) error {
+func (c *client) downloadFile(path, destPath string, useServerName bool) error {
 	url := c.baseURL + "/api/v1" + path
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
@@ -818,6 +818,14 @@ func (c *client) downloadFile(path, destPath string) error {
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data))
 	}
 
+	if useServerName {
+		if cd := resp.Header.Get("Content-Disposition"); cd != "" {
+			if fn := parseContentDispositionFilename(cd); fn != "" {
+				destPath = fn
+			}
+		}
+	}
+
 	out, err := os.Create(destPath)
 	if err != nil {
 		return err
@@ -830,6 +838,20 @@ func (c *client) downloadFile(path, destPath string) error {
 	}
 	fmt.Fprintf(os.Stderr, "Downloaded %s (%.1f MB)\n", destPath, float64(written)/(1024*1024))
 	return nil
+}
+
+func parseContentDispositionFilename(cd string) string {
+	for _, part := range strings.Split(cd, ";") {
+		part = strings.TrimSpace(part)
+		if strings.HasPrefix(part, "filename=") {
+			fn := strings.TrimPrefix(part, "filename=")
+			fn = strings.Trim(fn, `"`)
+			if fn != "" {
+				return fn
+			}
+		}
+	}
+	return ""
 }
 
 // --- Output helpers ---

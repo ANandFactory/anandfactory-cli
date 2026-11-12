@@ -1126,9 +1126,9 @@ func cmdStationDownload(c *client, args []string) error {
 	if len(args) > 1 {
 		target = args[1]
 	}
-	destPath := fmt.Sprintf("station-%s-%s.zip", id[:min(8, len(id))], target)
+	userDest := ""
 	if len(args) > 2 {
-		destPath = args[2]
+		userDest = args[2]
 	}
 	path := "/stations/" + id + "/download/" + target
 	programID := flagVal(os.Args, "--program")
@@ -1136,7 +1136,11 @@ func cmdStationDownload(c *client, args []string) error {
 		path += "?program_id=" + programID
 	}
 
-	return c.downloadFile(path, destPath)
+	destPath := userDest
+	if destPath == "" {
+		destPath = fmt.Sprintf("station-%s-%s.zip", id[:min(8, len(id))], target)
+	}
+	return c.downloadFile(path, destPath, userDest == "")
 }
 
 // --- Program Releases ---
@@ -2022,7 +2026,7 @@ func cmdReleaseDownloadSource(c *client, args []string) error {
 	if len(args) > 2 {
 		destPath = args[2]
 	}
-	return c.downloadFile(path, destPath)
+	return c.downloadFile(path, destPath, false)
 }
 
 func cmdReleaseDownloadBinary(c *client, args []string) error {
@@ -2042,7 +2046,7 @@ func cmdReleaseDownloadBinary(c *client, args []string) error {
 	if len(args) > 2 {
 		destPath = args[2]
 	}
-	return c.downloadFile(path, destPath)
+	return c.downloadFile(path, destPath, false)
 }
 
 // --- Patch Sets ---
@@ -2355,7 +2359,7 @@ func cmdPatchDownload(c *client, args []string) error {
 	if len(args) > 1 && !strings.HasPrefix(args[1], "--") {
 		destPath = args[1]
 	}
-	return c.downloadFile(path, destPath)
+	return c.downloadFile(path, destPath, false)
 }
 
 // --- File Download ---
@@ -2369,7 +2373,7 @@ func cmdFileDownload(c *client, args []string) error {
 	if len(args) > 1 {
 		destPath = args[1]
 	}
-	return c.downloadFile("/revision-files/"+id+"/download", destPath)
+	return c.downloadFile("/revision-files/"+id+"/download", destPath, false)
 }
 
 func cmdFilePackage(c *client, args []string) error {
@@ -2397,7 +2401,7 @@ func cmdFilePackage(c *client, args []string) error {
 	if encoded := q.Encode(); encoded != "" {
 		path += "?" + encoded
 	}
-	return c.downloadFile(path, destPath)
+	return c.downloadFile(path, destPath, false)
 }
 
 // --- Station Upload Build ---
