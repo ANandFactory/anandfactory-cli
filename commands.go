@@ -559,7 +559,7 @@ func cmdRevisionCreate(c *client, args []string) error {
 		return err
 	}
 	c.printResult(data,
-		"anandfactory programs create <product_id> <name> <build_cmd>",
+		"anandfactory programs create <product_id> <revision_id> <name> <build_cmd>",
 		"anandfactory files upload <revision_id> <category> <file>",
 	)
 	return nil
@@ -640,14 +640,15 @@ func cmdProgramList(c *client, args []string) error {
 }
 
 func cmdProgramCreate(c *client, args []string) error {
-	if len(args) < 3 {
-		return fmt.Errorf("usage: programs create <product_id> <name> <build_cmd> [key=value ...]\n  keys: repo_url, repo_ref")
+	if len(args) < 4 {
+		return fmt.Errorf("usage: programs create <product_id> <revision_id> <name> <build_cmd> [key=value ...]\n  keys: repo_url, repo_ref")
 	}
 	body := map[string]any{
-		"name":      args[1],
-		"build_cmd": args[2],
+		"revision_id": args[1],
+		"name":        args[2],
+		"build_cmd":   args[3],
 	}
-	for _, arg := range args[3:] {
+	for _, arg := range args[4:] {
 		parts := strings.SplitN(arg, "=", 2)
 		if len(parts) != 2 {
 			continue

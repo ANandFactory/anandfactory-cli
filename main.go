@@ -113,7 +113,7 @@ Commands:
   revisions delete <id>       Delete a revision
 
   programs list <rid>          List programs for a revision
-  programs create <rid> ...    Create a program
+  programs create <pid> <rid> <name> <build_cmd>  Create a program
   programs get <id>            Get program detail
   programs update <id> ...     Update a program
   programs delete <id>         Delete a program
@@ -873,10 +873,10 @@ var commandRegistry = []cmdDef{
 	{"products update", "PUT", "/products/:id", "Update product (key=value pairs: name, serial_prefix, activation_mode, hardware_id_schema)", []paramSchema{{"id", "uuid", true, "Product ID"}, {"name", "string", false, "New name"}, {"serial_prefix", "string", false, "Serial prefix"}, {"activation_mode", "string", false, "Activation mode: code or connect"}, {"hardware_id_schema", "json", false, "Hardware ID schema JSON"}}, nil, nil},
 	{"products delete", "DELETE", "/products/:id", "Delete product", []paramSchema{{"id", "uuid", true, "Product ID"}}, nil, nil},
 	{"revisions list", "GET", "/products/:pid/revisions", "List revisions for product", []paramSchema{{"product_id", "uuid", true, "Product ID"}}, nil, []string{"revisions get <id>"}},
-	{"revisions create", "POST", "/products/:pid/revisions", "Create revision", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"name", "string", true, "Revision name"}}, nil, []string{"programs create <revision_id> <name> <build_cmd>"}},
+	{"revisions create", "POST", "/products/:pid/revisions", "Create revision", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"name", "string", true, "Revision name"}}, nil, []string{"programs create <product_id> <revision_id> <name> <build_cmd>"}},
 	{"revisions get", "GET", "/revisions/:id", "Get revision detail", []paramSchema{{"id", "uuid", true, "Revision ID"}}, nil, []string{"programs list <revision_id>", "files list <revision_id>"}},
 	{"programs list", "GET", "/revisions/:rid/programs", "List programs for revision", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, []string{"programs get <id>", "releases list <program_id>"}},
-	{"programs create", "POST", "/revisions/:rid/programs", "Create program", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}, {"name", "string", true, "Program name"}, {"build_cmd", "string", true, "Build command template"}}, nil, []string{"releases create <program_id> <version>", "stations create ..."}},
+	{"programs create", "POST", "/products/:pid/programs", "Create program", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"revision_id", "uuid", true, "Revision ID"}, {"name", "string", true, "Program name"}, {"build_cmd", "string", true, "Build command template"}}, nil, []string{"releases create <program_id> <version>", "stations create ..."}},
 	{"programs get", "GET", "/programs/:id", "Get program detail", []paramSchema{{"id", "uuid", true, "Program ID"}}, nil, []string{"releases list <program_id>", "releases latest <program_id>"}},
 	{"releases list", "GET", "/programs/:pid/releases", "List releases for program", []paramSchema{{"program_id", "uuid", true, "Program ID"}}, nil, []string{"releases create <program_id> <version>", "releases latest <program_id>"}},
 	{"releases create", "POST", "/programs/:pid/releases", "Create release (draft)", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"version", "string", true, "Semver version (e.g. v1.0.0)"}}, nil, []string{"releases update <id> status=published", "stations build <station_id> <target>"}},
