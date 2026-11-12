@@ -206,6 +206,11 @@ Commands:
   roles list                  List RBAC roles
   roles get <id>              Get role detail
 
+  ai invoke <provider> <model> <prompt>  Invoke AI model via platform proxy
+  ai providers [list|create|get|update|delete]  Manage AI providers
+  ai usage [summary]                     View AI usage logs
+  ai budgets [set <org_id> <limit>]      View/set AI budgets
+
   schema [command]             Show API schema (agent self-discovery)
   version                     Show CLI version
 
@@ -1018,6 +1023,16 @@ var commandRegistry = []cmdDef{
 	{"devices update", "PATCH", "/devices/:id", "Update device status", []paramSchema{{"id", "uuid", true, "Device ID"}, {"status", "string", true, "New status (provisioned|tested|qc_passed|qc_failed|shipped|retired)"}}, nil, nil},
 	{"devices activate", "POST", "/devices/activate", "Activate a connect-mode device by serial (app sends serial via BLE)", []paramSchema{{"serial", "string", true, "Device serial number"}}, nil, []string{"devices lookup serial=<serial>"}},
 	{"devices hardware-schema", "GET", "/products/:id/hardware-id-schema", "Get required/optional hardware ID fields for a product", []paramSchema{{"product_id", "uuid", true, "Product ID"}}, nil, []string{"devices provision <product_id> <persistent_id> ..."}},
+	{"ai invoke", "POST", "/ai/invoke", "Invoke AI model via platform proxy", []paramSchema{{"provider_id", "uuid", true, "AI provider ID"}, {"model", "string", true, "Model name"}, {"messages", "json", true, "Chat messages array"}}, []paramSchema{{"--station", "uuid", false, "Station ID for tracking"}, {"--program", "uuid", false, "Program ID for tracking"}, {"--max-tokens", "int", false, "Max output tokens (default 4096)"}}, []string{"ai providers list", "ai usage"}},
+	{"ai providers list", "GET", "/ai/providers", "List AI providers", nil, nil, []string{"ai providers create ...", "ai invoke <provider_id> <model> <prompt>"}},
+	{"ai providers create", "POST", "/ai/providers", "Create AI provider (admin only)", []paramSchema{{"name", "string", true, "Provider display name"}, {"provider", "string", true, "Provider type (openai|anthropic|custom)"}, {"api_key", "string", true, "API key"}}, []paramSchema{{"--org", "uuid", false, "Org ID (empty = global)"}, {"--base-url", "string", false, "Custom base URL"}, {"--models", "string", false, "Comma-separated model list"}}, nil},
+	{"ai providers get", "GET", "/ai/providers/:id", "Get AI provider detail", []paramSchema{{"id", "uuid", true, "Provider ID"}}, nil, nil},
+	{"ai providers update", "PATCH", "/ai/providers/:id", "Update AI provider (admin only)", []paramSchema{{"id", "uuid", true, "Provider ID"}}, []paramSchema{{"--name", "string", false, "Display name"}, {"--api-key", "string", false, "API key"}, {"--enabled", "bool", false, "Enable/disable"}, {"--models", "string", false, "Comma-separated model list"}}, nil},
+	{"ai providers delete", "DELETE", "/ai/providers/:id", "Delete AI provider (admin only)", []paramSchema{{"id", "uuid", true, "Provider ID"}}, nil, nil},
+	{"ai usage", "GET", "/ai/usage", "List AI usage logs", nil, nil, []string{"ai usage summary"}},
+	{"ai usage summary", "GET", "/ai/usage/summary", "AI usage summary with budget info", nil, nil, nil},
+	{"ai budgets", "GET", "/ai/budgets", "Get AI budget for org", nil, []paramSchema{{"--org", "uuid", false, "Org ID (admin)"}}, []string{"ai budgets set <org_id> <limit>"}},
+	{"ai budgets set", "PUT", "/ai/budgets", "Set AI budget for org (admin only)", []paramSchema{{"org_id", "uuid", true, "Org ID"}, {"monthly_limit_cents", "int", true, "Monthly limit in cents"}}, nil, nil},
 }
 
 func cmdSchema(args []string) {

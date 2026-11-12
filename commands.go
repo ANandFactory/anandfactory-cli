@@ -16,6 +16,13 @@ func toFloat(v any) float64 {
 	return 0
 }
 
+func mapStr(m map[string]any, key string) string {
+	if v, ok := m[key]; ok {
+		return fmt.Sprint(v)
+	}
+	return ""
+}
+
 func dispatch(c *client, cmd string, args []string) error {
 	args = stripFlags(args)
 
@@ -345,6 +352,45 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdOrgDelete(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: orgs %s", args[0])
+		}
+
+	case "ai":
+		if len(args) == 0 {
+			return fmt.Errorf("subcommand required: invoke, providers, usage, budgets")
+		}
+		switch args[0] {
+		case "invoke":
+			return cmdAIInvoke(c, args[1:])
+		case "providers":
+			if len(args) < 2 {
+				return cmdAIProviderList(c)
+			}
+			switch args[1] {
+			case "list", "ls":
+				return cmdAIProviderList(c)
+			case "create":
+				return cmdAIProviderCreate(c, args[2:])
+			case "get":
+				return cmdAIProviderGet(c, args[2:])
+			case "update":
+				return cmdAIProviderUpdate(c, args[2:])
+			case "delete", "rm":
+				return cmdAIProviderDelete(c, args[2:])
+			default:
+				return fmt.Errorf("unknown subcommand: ai providers %s", args[1])
+			}
+		case "usage":
+			if len(args) > 1 && args[1] == "summary" {
+				return cmdAIUsageSummary(c)
+			}
+			return cmdAIUsageList(c)
+		case "budgets":
+			if len(args) > 1 && args[1] == "set" {
+				return cmdAIBudgetSet(c, args[2:])
+			}
+			return cmdAIBudgetGet(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: ai %s", args[0])
 		}
 
 	default:
@@ -2679,6 +2725,267 @@ func cmdDeviceTemplates(c *client, args []string) error {
 		"anandfactory devices templates --family STM32",
 		"anandfactory devices hardware-schema <product_id>",
 	)
+	return nil
+}
+
+// --- AI ---
+
+func cmdAIInvoke(c *client, args []string) error {
+	if len(args) < 3 {
+		return fmt.Errorf("usage: ai invoke <provider_id> <model> <prompt> [--station <id>] [--program <id>] [--max-tokens <n>]")
+	}
+	providerID := args[0]
+	model := args[1]
+	prompt := args[2]
+	stationID, programID := "", ""
+	maxTokens := 4096
+	for i := 3; i < len(args); i++ {
+		switch args[i] {
+		case "--station":
+			if i+1 < len(args) {
+				stationID = args[i+1]
+				i++
+			}
+		case "--program":
+			if i+1 < len(args) {
+				programID = args[i+1]
+				i++
+			}
+		case "--max-tokens":
+			if i+1 < len(args) {
+				fmt.Sscanf(args[i+1], "%d", &maxTokens)
+				i++
+			}
+		}
+	}
+
+	body := map[string]any{
+		"provider_id": providerID,
+		"model":       model,
+		"messages":    []map[string]string{{"role": "user", "content": prompt}},
+		"max_tokens":  maxTokens,
+	}
+	if stationID != "" {
+		body["station_id"] = stationID
+	}
+	if programID != "" {
+		body["program_id"] = programID
+	}
+	data, err := c.post("/ai/invoke", body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdAIProviderList(c *client) error {
+	data, err := c.get("/ai/providers")
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printResult(data, "anandfactory ai providers create ...", "anandfactory ai providers get <id>")
+		return nil
+	}
+	var providers []map[string]any
+	json.Unmarshal(data, &providers)
+	if len(providers) == 0 {
+		fmt.Println("No AI providers configured.")
+		return nil
+	}
+	headers := []string{"ID", "NAME", "PROVIDER", "ENABLED", "MODELS"}
+	var rows [][]string
+	for _, p := range providers {
+		id := mapStr(p, "id")
+		if len(id) > 8 {
+			id = id[:8]
+		}
+		enabled := "yes"
+		if e, ok := p["enabled"].(bool); ok && !e {
+			enabled = "no"
+		}
+		models := mapStr(p, "models")
+		if len(models) > 40 {
+			models = models[:40] + "..."
+		}
+		rows = append(rows, []string{id, mapStr(p, "name"), mapStr(p, "provider"), enabled, models})
+	}
+	c.printTable(headers, rows)
+	return nil
+}
+
+func cmdAIProviderCreate(c *client, args []string) error {
+	if len(args) < 3 {
+		return fmt.Errorf("usage: ai providers create <name> <provider> <api_key> [--org <id>] [--base-url <url>] [--models <m1,m2>]")
+	}
+	body := map[string]any{
+		"name":     args[0],
+		"provider": args[1],
+		"api_key":  args[2],
+	}
+	for i := 3; i < len(args); i++ {
+		switch args[i] {
+		case "--org":
+			if i+1 < len(args) {
+				body["org_id"] = args[i+1]
+				i++
+			}
+		case "--base-url":
+			if i+1 < len(args) {
+				body["base_url"] = args[i+1]
+				i++
+			}
+		case "--models":
+			if i+1 < len(args) {
+				body["models"] = strings.Split(args[i+1], ",")
+				i++
+			}
+		}
+	}
+	data, err := c.post("/ai/providers", body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory ai providers list", "anandfactory ai invoke <provider_id> <model> <prompt>")
+	return nil
+}
+
+func cmdAIProviderGet(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: ai providers get <id>")
+	}
+	data, err := c.get("/ai/providers/" + args[0])
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory ai providers update <id> ...", "anandfactory ai invoke <provider_id> <model> <prompt>")
+	return nil
+}
+
+func cmdAIProviderUpdate(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: ai providers update <id> [--name <n>] [--api-key <k>] [--enabled true|false] [--models <m1,m2>]")
+	}
+	body := make(map[string]any)
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--name":
+			if i+1 < len(args) {
+				body["name"] = args[i+1]
+				i++
+			}
+		case "--api-key":
+			if i+1 < len(args) {
+				body["api_key"] = args[i+1]
+				i++
+			}
+		case "--enabled":
+			if i+1 < len(args) {
+				body["enabled"] = args[i+1] == "true"
+				i++
+			}
+		case "--base-url":
+			if i+1 < len(args) {
+				body["base_url"] = args[i+1]
+				i++
+			}
+		case "--models":
+			if i+1 < len(args) {
+				body["models"] = strings.Split(args[i+1], ",")
+				i++
+			}
+		}
+	}
+	if len(body) == 0 {
+		return fmt.Errorf("no fields to update")
+	}
+	data, err := c.patch("/ai/providers/"+args[0], body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory ai providers get "+args[0])
+	return nil
+}
+
+func cmdAIProviderDelete(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: ai providers delete <id>")
+	}
+	data, err := c.del("/ai/providers/" + args[0])
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory ai providers list")
+	return nil
+}
+
+func cmdAIUsageList(c *client) error {
+	data, err := c.get("/ai/usage")
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printResult(data, "anandfactory ai usage summary")
+		return nil
+	}
+	var usage []map[string]any
+	json.Unmarshal(data, &usage)
+	if len(usage) == 0 {
+		fmt.Println("No AI usage recorded.")
+		return nil
+	}
+	headers := []string{"DATE", "MODEL", "TOKENS", "LATENCY", "STATUS"}
+	var rows [][]string
+	for _, u := range usage {
+		created := mapStr(u, "created_at")
+		if len(created) > 19 {
+			created = created[:19]
+		}
+		tokens := fmt.Sprintf("%.0f", toFloat(u["total_tokens"]))
+		latency := fmt.Sprintf("%.0fms", toFloat(u["latency_ms"]))
+		rows = append(rows, []string{created, mapStr(u, "model"), tokens, latency, mapStr(u, "status")})
+	}
+	c.printTable(headers, rows)
+	return nil
+}
+
+func cmdAIUsageSummary(c *client) error {
+	data, err := c.get("/ai/usage/summary")
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory ai usage")
+	return nil
+}
+
+func cmdAIBudgetGet(c *client, args []string) error {
+	path := "/ai/budgets"
+	if len(args) > 0 {
+		path += "?org_id=" + args[0]
+	}
+	data, err := c.get(path)
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory ai budgets set <org_id> <limit_cents>")
+	return nil
+}
+
+func cmdAIBudgetSet(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: ai budgets set <org_id> <monthly_limit_cents>")
+	}
+	var limitCents int
+	fmt.Sscanf(args[1], "%d", &limitCents)
+	data, err := c.put("/ai/budgets", map[string]any{
+		"org_id":              args[0],
+		"monthly_limit_cents": limitCents,
+	})
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory ai budgets")
 	return nil
 }
 
