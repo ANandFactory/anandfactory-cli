@@ -314,8 +314,6 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdDeviceGet(c, args[1:])
 		case "lookup":
 			return cmdDeviceLookup(c, args[1:])
-		case "events":
-			return cmdDeviceEvents(c, args[1:])
 		case "update":
 			return cmdDeviceUpdate(c, args[1:])
 		case "activate":
@@ -2609,18 +2607,6 @@ func cmdDeviceLookup(c *client, args []string) error {
 		return fmt.Errorf("usage: devices lookup <persistent_id> <product_id>")
 	}
 	data, err := c.get("/devices/lookup?persistent_id=" + args[0] + "&product_id=" + args[1])
-	if err != nil {
-		return err
-	}
-	c.printResult(data)
-	return nil
-}
-
-func cmdDeviceEvents(c *client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("usage: devices events <device_id>")
-	}
-	data, err := c.get("/devices/" + args[0] + "/events")
 	if err != nil {
 		return err
 	}

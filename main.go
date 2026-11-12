@@ -199,7 +199,6 @@ Commands:
   devices lookup <persistent_id> <product_id>  Lookup by persistent ID
   devices lookup serial=<serial>               Lookup by serial
   devices lookup code=<activation_code>        Lookup by activation code
-  devices events <id>                          List device lifecycle events
   devices update <id> <status>                 Update device status
   devices activate <serial>                    Activate device (connect mode)
   devices hardware-schema <product_id>         Get hardware ID schema
@@ -1014,9 +1013,8 @@ var commandRegistry = []cmdDef{
 	{"station-access revoke", "DELETE", "/stations/:sid/access/:oid", "Revoke station access", []paramSchema{{"station_id", "uuid", true, "Station ID"}, {"org_id", "uuid", true, "Org ID"}}, nil, nil},
 	{"devices list", "GET", "/devices", "List devices", nil, []paramSchema{{"--product", "uuid", false, "Filter by product ID"}}, []string{"devices get <id>", "devices provision <product_id> <persistent_id>"}},
 	{"devices provision", "POST", "/devices/provision", "Provision a device (returns activation code on first create)", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"persistent_id", "string", true, "Persistent ID (e.g. chip UID)"}, {"station_id", "uuid", true, "Station ID"}, {"revision_id", "uuid", false, "Revision ID"}}, nil, []string{"devices get <id>", "devices hardware-schema <product_id>"}},
-	{"devices get", "GET", "/devices/:id", "Get device detail", []paramSchema{{"id", "uuid", true, "Device ID"}}, nil, []string{"devices events <id>", "devices update <id> <status>"}},
+	{"devices get", "GET", "/devices/:id", "Get device detail", []paramSchema{{"id", "uuid", true, "Device ID"}}, nil, []string{"devices update <id> <status>"}},
 	{"devices lookup", "GET", "/devices/lookup", "Lookup device by persistent ID, serial, or activation code", nil, []paramSchema{{"persistent_id", "string", false, "Persistent ID"}, {"product_id", "uuid", false, "Product ID (with persistent_id)"}, {"serial", "string", false, "Serial number"}, {"activation_code", "string", false, "Activation code"}}, nil},
-	{"devices events", "GET", "/devices/:id/events", "List device lifecycle events", []paramSchema{{"id", "uuid", true, "Device ID"}}, nil, nil},
 	{"devices update", "PATCH", "/devices/:id", "Update device status", []paramSchema{{"id", "uuid", true, "Device ID"}, {"status", "string", true, "New status (provisioned|tested|qc_passed|qc_failed|shipped|retired)"}}, nil, nil},
 	{"devices activate", "POST", "/devices/activate", "Activate a connect-mode device by serial (app sends serial via BLE)", []paramSchema{{"serial", "string", true, "Device serial number"}}, nil, []string{"devices lookup serial=<serial>"}},
 	{"devices hardware-schema", "GET", "/products/:id/hardware-id-schema", "Get required/optional hardware ID fields for a product", []paramSchema{{"product_id", "uuid", true, "Product ID"}}, nil, []string{"devices provision <product_id> <persistent_id> ..."}},
