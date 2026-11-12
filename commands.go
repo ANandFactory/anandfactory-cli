@@ -24,7 +24,9 @@ func mapStr(m map[string]any, key string) string {
 }
 
 func dispatch(c *client, cmd string, args []string) error {
-	args = stripFlags(args)
+	if cmd != "ai" {
+		args = stripFlags(args)
+	}
 
 	switch cmd {
 	case "stats":
@@ -379,6 +381,30 @@ func dispatch(c *client, cmd string, args []string) error {
 			default:
 				return fmt.Errorf("unknown subcommand: ai providers %s", args[1])
 			}
+		case "programs":
+			if len(args) < 2 {
+				return fmt.Errorf("usage: ai programs <program_id> [providers|enable|disable]")
+			}
+			programID := args[1]
+			if len(args) < 3 || args[2] == "providers" {
+				return cmdAIProgramProviderList(c, programID)
+			}
+			switch args[2] {
+			case "enable":
+				if len(args) < 4 {
+					return fmt.Errorf("usage: ai programs <program_id> enable <provider_id>")
+				}
+				return cmdAIProgramProviderEnable(c, programID, args[3])
+			case "disable":
+				if len(args) < 4 {
+					return fmt.Errorf("usage: ai programs <program_id> disable <provider_id>")
+				}
+				return cmdAIProgramProviderDisable(c, programID, args[3])
+			default:
+				return fmt.Errorf("unknown subcommand: ai programs %s %s", programID, args[2])
+			}
+		case "transcribe":
+			return cmdAITranscribe(c, args[1:])
 		case "usage":
 			if len(args) > 1 && args[1] == "summary" {
 				return cmdAIUsageSummary(c)
@@ -2986,6 +3012,79 @@ func cmdAIBudgetSet(c *client, args []string) error {
 		return err
 	}
 	c.printResult(data, "anandfactory ai budgets")
+	return nil
+}
+
+func cmdAIProgramProviderList(c *client, programID string) error {
+	data, err := c.get("/ai/programs/" + programID + "/providers")
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printResult(data, "anandfactory ai programs "+programID+" enable <provider_id>")
+		return nil
+	}
+	var providers []map[string]any
+	json.Unmarshal(data, &providers)
+	if len(providers) == 0 {
+		fmt.Println("No AI services enabled for this program.")
+		fmt.Fprintf(os.Stderr, "\n--- next steps ---\n  anandfactory ai providers list\n  anandfactory ai programs %s enable <provider_id>\n", programID)
+		return nil
+	}
+	headers := []string{"ID", "NAME", "TYPE", "PROVIDER", "ENABLED"}
+	var rows [][]string
+	for _, p := range providers {
+		id := mapStr(p, "id")
+		if len(id) > 8 {
+			id = id[:8]
+		}
+		rows = append(rows, []string{id, mapStr(p, "name"), mapStr(p, "provider_type"), mapStr(p, "provider"), "yes"})
+	}
+	c.printTable(headers, rows)
+	return nil
+}
+
+func cmdAIProgramProviderEnable(c *client, programID, providerID string) error {
+	data, err := c.put("/ai/programs/"+programID+"/providers/"+providerID, nil)
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory ai programs "+programID+" providers")
+	return nil
+}
+
+func cmdAIProgramProviderDisable(c *client, programID, providerID string) error {
+	data, err := c.del("/ai/programs/" + programID + "/providers/" + providerID)
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory ai programs "+programID+" providers")
+	return nil
+}
+
+func cmdAITranscribe(c *client, args []string) error {
+	if len(args) < 3 {
+		return fmt.Errorf("usage: ai transcribe <provider_id> <program_id> <audio_file> [--station <id>]")
+	}
+	providerID := args[0]
+	programID := args[1]
+	filePath := args[2]
+	stationID := ""
+	for i := 3; i < len(args); i++ {
+		if args[i] == "--station" && i+1 < len(args) {
+			stationID = args[i+1]
+			i++
+		}
+	}
+	extraFields := []string{"provider_id", providerID, "program_id", programID}
+	if stationID != "" {
+		extraFields = append(extraFields, "station_id", stationID)
+	}
+	data, err := c.uploadFile("/ai/transcribe", "file", filePath, "", extraFields...)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
 	return nil
 }
 
