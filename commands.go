@@ -6,7 +6,10 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
+
+	anandfactory "anandfactory/sdk"
 )
 
 func toFloat(v any) float64 {
@@ -21,6 +24,15 @@ func mapStr(m map[string]any, key string) string {
 		return fmt.Sprint(v)
 	}
 	return ""
+}
+
+func (c *client) printAnyResult(v any, breadcrumbs ...string) {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "marshal error: %v\n", err)
+		return
+	}
+	c.printResult(data, breadcrumbs...)
 }
 
 func dispatch(c *client, cmd string, args []string) error {
@@ -427,22 +439,20 @@ func dispatch(c *client, cmd string, args []string) error {
 // --- Stats ---
 
 func cmdStats(c *client) error {
-	data, err := c.get("/stats")
+	stats, err := c.sdk.GetStats(c.ctx())
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data, "anandfactory products list", "anandfactory stations list", "anandfactory orgs list")
+		c.printAnyResult(stats, "anandfactory products list", "anandfactory stations list", "anandfactory orgs list")
 		return nil
 	}
-	var stats map[string]any
-	json.Unmarshal(data, &stats)
 	fmt.Printf("Dashboard\n")
-	fmt.Printf("  Products:  %.0f\n", toFloat(stats["products"]))
-	fmt.Printf("  Stations:  %.0f\n", toFloat(stats["stations"]))
-	fmt.Printf("  Orgs:      %.0f\n", toFloat(stats["orgs"]))
-	fmt.Printf("  Runs:      %.0f\n", toFloat(stats["runs"]))
-	fmt.Printf("  Devices:   %.0f\n", toFloat(stats["devices"]))
+	fmt.Printf("  Products:  %d\n", stats.Products)
+	fmt.Printf("  Stations:  %d\n", stats.Stations)
+	fmt.Printf("  Orgs:      %d\n", stats.Orgs)
+	fmt.Printf("  Runs:      %d (passed: %d, failed: %d)\n", stats.TestRuns, stats.Passed, stats.Failed)
+	fmt.Printf("  Releases:  %d\n", stats.ProgramReleases)
 	fmt.Fprintf(os.Stderr, "\n--- next steps ---\n  anandfactory products list\n  anandfactory stations list\n  anandfactory orgs list\n")
 	return nil
 }
@@ -450,26 +460,24 @@ func cmdStats(c *client) error {
 // --- Products ---
 
 func cmdProductList(c *client) error {
-	data, err := c.get("/products")
+	products, err := c.sdk.ListProducts(c.ctx())
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data, "anandfactory products get <id>", "anandfactory products create <name>")
+		c.printAnyResult(products, "anandfactory products get <id>", "anandfactory products create <name>")
 		return nil
 	}
-	var items []map[string]any
-	json.Unmarshal(data, &items)
-	if len(items) == 0 {
+	if len(products) == 0 {
 		fmt.Println("No products found.")
 		return nil
 	}
 	var rows [][]string
-	for _, p := range items {
-		rows = append(rows, []string{truncID(jsonStr(p, "id")), jsonStr(p, "name"), jsonStr(p, "serial_prefix"), jsonStr(p, "activation_mode")})
+	for _, p := range products {
+		rows = append(rows, []string{truncID(p.ID), p.Name, p.SerialPrefix, p.ActivationMode})
 	}
 	c.printTable([]string{"ID", "NAME", "PREFIX", "ACTIVATION"}, rows)
-	fmt.Fprintf(os.Stderr, "\n%d product(s). Use --json for full detail.\n", len(items))
+	fmt.Fprintf(os.Stderr, "\n%d product(s). Use --json for full detail.\n", len(products))
 	return nil
 }
 
@@ -481,11 +489,16 @@ func cmdProductCreate(c *client, args []string) error {
 			return fmt.Errorf("usage: products create <name>")
 		}
 	}
-	data, err := c.post("/products", map[string]string{"name": name})
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/products", map[string]string{"name": name})
+		c.printResult(data)
+		return nil
+	}
+	product, err := c.sdk.CreateProduct(c.ctx(), name)
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
+	c.printAnyResult(product,
 		"anandfactory revisions create <product_id> <name>",
 		"anandfactory access grant <product_id> <org_id>",
 		"anandfactory products logo <product_id> <file>",
@@ -498,11 +511,11 @@ func cmdProductGet(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: products get <product_id>")
 	}
-	data, err := c.get("/products/" + id)
+	product, err := c.sdk.GetProduct(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
+	c.printAnyResult(product,
 		fmt.Sprintf("anandfactory revisions list %s", id),
 		fmt.Sprintf("anandfactory access list %s", id),
 	)
@@ -514,37 +527,50 @@ func cmdProductUpdate(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: products update <product_id> [name=<val>] [serial_prefix=<val>] [activation_mode=code|connect] [hardware_id_schema=<json>]")
 	}
-	updates := map[string]any{}
+	var params anandfactory.ProductUpdateParams
+	hasUpdate := false
 	for _, arg := range args[1:] {
 		k, v, ok := strings.Cut(arg, "=")
 		if !ok {
-			updates["name"] = arg
+			params.Name = arg
+			hasUpdate = true
 			continue
 		}
 		switch k {
-		case "name", "serial_prefix":
-			updates[k] = v
+		case "name":
+			params.Name = v
+			hasUpdate = true
+		case "serial_prefix":
+			params.SerialPrefix = v
+			hasUpdate = true
 		case "activation_mode":
 			if v != "code" && v != "connect" {
 				return fmt.Errorf("activation_mode must be 'code' or 'connect'")
 			}
-			updates[k] = v
+			params.ActivationMode = v
+			hasUpdate = true
 		case "hardware_id_schema":
-			var schema json.RawMessage
+			var schema []anandfactory.HardwareIDField
 			if err := json.Unmarshal([]byte(v), &schema); err != nil {
 				return fmt.Errorf("hardware_id_schema must be valid JSON: %w", err)
 			}
-			updates[k] = schema
+			params.HardwareIDSchema = schema
+			hasUpdate = true
 		}
 	}
-	if len(updates) == 0 {
+	if !hasUpdate {
 		return fmt.Errorf("no fields to update")
 	}
-	data, err := c.put("/products/"+id, updates)
+	if c.dryRun {
+		data, _ := c.dryRunResult("PUT", "/products/"+id, params)
+		c.printResult(data)
+		return nil
+	}
+	product, err := c.sdk.UpdateProduct(c.ctx(), id, params)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(product)
 	return nil
 }
 
@@ -553,11 +579,15 @@ func cmdProductDelete(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: products delete <product_id>")
 	}
-	data, err := c.del("/products/" + id)
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", "/products/"+id, nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.DeleteProduct(c.ctx(), id); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Product deleted.")
 	return nil
 }
 
@@ -565,13 +595,15 @@ func cmdProductLogoUpload(c *client, args []string) error {
 	if len(args) < 2 {
 		return fmt.Errorf("usage: products logo <product_id> <logo_file>")
 	}
-	productID := args[0]
-	logoFile := args[1]
-	data, err := c.uploadFile("/products/"+productID+"/logo", "logo", logoFile, "")
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/products/"+args[0]+"/logo", nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.UploadProductLogo(c.ctx(), args[0], args[1]); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Logo uploaded.")
 	return nil
 }
 
@@ -582,11 +614,11 @@ func cmdAccessList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: access list <product_id>")
 	}
-	data, err := c.get("/products/" + productID + "/access")
+	access, err := c.sdk.ListProductAccess(c.ctx(), productID)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(access)
 	return nil
 }
 
@@ -599,11 +631,15 @@ func cmdAccessGrant(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: access grant <product_id> <org_id>")
 	}
-	data, err := c.post("/products/"+productID+"/access", map[string]string{"org_id": orgID})
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/products/"+productID+"/access", map[string]string{"org_id": orgID})
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.GrantProductAccess(c.ctx(), productID, orgID); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Access granted.")
 	return nil
 }
 
@@ -616,11 +652,15 @@ func cmdAccessRevoke(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: access revoke <product_id> <org_id>")
 	}
-	data, err := c.del("/products/" + productID + "/access/" + orgID)
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", "/products/"+productID+"/access/"+orgID, nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.RevokeProductAccess(c.ctx(), productID, orgID); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Access revoked.")
 	return nil
 }
 
@@ -631,26 +671,24 @@ func cmdRevisionList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: revisions list <product_id>")
 	}
-	data, err := c.get("/products/" + productID + "/revisions")
+	revisions, err := c.sdk.ListRevisions(c.ctx(), productID)
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data)
+		c.printAnyResult(revisions)
 		return nil
 	}
-	var items []map[string]any
-	json.Unmarshal(data, &items)
-	if len(items) == 0 {
+	if len(revisions) == 0 {
 		fmt.Println("No revisions found.")
 		return nil
 	}
 	var rows [][]string
-	for _, r := range items {
-		rows = append(rows, []string{truncID(jsonStr(r, "id")), jsonStr(r, "name"), parseTime(jsonStr(r, "created_at"))})
+	for _, r := range revisions {
+		rows = append(rows, []string{truncID(r.ID), r.Name, parseTime(r.CreatedAt.Format("2006-01-02T15:04:05Z"))})
 	}
 	c.printTable([]string{"ID", "NAME", "CREATED"}, rows)
-	fmt.Fprintf(os.Stderr, "\n%d revision(s). Use --json for full detail.\n", len(items))
+	fmt.Fprintf(os.Stderr, "\n%d revision(s). Use --json for full detail.\n", len(revisions))
 	return nil
 }
 
@@ -663,14 +701,16 @@ func cmdRevisionCreate(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: revisions create <product_id> <name>")
 	}
-
-	data, err := c.post("/products/"+productID+"/revisions", map[string]string{
-		"name": name,
-	})
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/products/"+productID+"/revisions", map[string]string{"name": name})
+		c.printResult(data)
+		return nil
+	}
+	revision, err := c.sdk.CreateRevision(c.ctx(), productID, name)
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
+	c.printAnyResult(revision,
 		"anandfactory programs create <product_id> <revision_id> <name> <build_cmd>",
 		"anandfactory files upload <revision_id> <category> <file>",
 	)
@@ -682,11 +722,11 @@ func cmdRevisionGet(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: revisions get <revision_id>")
 	}
-	data, err := c.get("/revisions/" + id)
+	revision, err := c.sdk.GetRevision(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
+	c.printAnyResult(revision,
 		fmt.Sprintf("anandfactory files list %s", id),
 	)
 	return nil
@@ -697,29 +737,37 @@ func cmdRevisionUpdate(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: revisions update <revision_id> [field=value ...]")
 	}
-
-	updates := map[string]string{}
+	var params anandfactory.RevisionUpdateParams
+	hasUpdate := false
 	for _, a := range args[1:] {
 		parts := strings.SplitN(a, "=", 2)
 		if len(parts) != 2 {
 			return fmt.Errorf("invalid field: %s (use field=value)", a)
 		}
 		switch parts[0] {
-		case "name", "build_cmd":
-			updates[parts[0]] = parts[1]
+		case "name":
+			params.Name = parts[1]
+			hasUpdate = true
+		case "stage":
+			params.Stage = parts[1]
+			hasUpdate = true
 		default:
-			return fmt.Errorf("unknown field: %s (valid: name, build_cmd)", parts[0])
+			return fmt.Errorf("unknown field: %s (valid: name, stage)", parts[0])
 		}
 	}
-	if len(updates) == 0 {
-		return fmt.Errorf("usage: revisions update <revision_id> name=<val> build_cmd=<val>")
+	if !hasUpdate {
+		return fmt.Errorf("usage: revisions update <revision_id> name=<val> stage=<val>")
 	}
-
-	data, err := c.put("/revisions/"+id, updates)
+	if c.dryRun {
+		data, _ := c.dryRunResult("PUT", "/revisions/"+id, params)
+		c.printResult(data)
+		return nil
+	}
+	revision, err := c.sdk.UpdateRevision(c.ctx(), id, params)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(revision)
 	return nil
 }
 
@@ -728,11 +776,15 @@ func cmdRevisionDelete(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: revisions delete <revision_id>")
 	}
-	data, err := c.del("/revisions/" + id)
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", "/revisions/"+id, nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.DeleteRevision(c.ctx(), id); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Revision deleted.")
 	return nil
 }
 
@@ -743,26 +795,24 @@ func cmdProgramList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: programs list <product_id>")
 	}
-	data, err := c.get("/products/" + id + "/programs")
+	programs, err := c.sdk.ListPrograms(c.ctx(), id)
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data)
+		c.printAnyResult(programs)
 		return nil
 	}
-	var items []map[string]any
-	json.Unmarshal(data, &items)
-	if len(items) == 0 {
+	if len(programs) == 0 {
 		fmt.Println("No programs found.")
 		return nil
 	}
 	var rows [][]string
-	for _, p := range items {
-		rows = append(rows, []string{truncID(jsonStr(p, "id")), jsonStr(p, "name"), truncStr(jsonStr(p, "build_cmd"), 40), parseTime(jsonStr(p, "created_at"))})
+	for _, p := range programs {
+		rows = append(rows, []string{truncID(p.ID), p.Name, truncStr(p.BuildCmd, 40), parseTime(p.CreatedAt.Format("2006-01-02T15:04:05Z"))})
 	}
 	c.printTable([]string{"ID", "NAME", "BUILD_CMD", "CREATED"}, rows)
-	fmt.Fprintf(os.Stderr, "\n%d program(s). Use --json for full detail.\n", len(items))
+	fmt.Fprintf(os.Stderr, "\n%d program(s). Use --json for full detail.\n", len(programs))
 	return nil
 }
 
@@ -770,10 +820,10 @@ func cmdProgramCreate(c *client, args []string) error {
 	if len(args) < 4 {
 		return fmt.Errorf("usage: programs create <product_id> <revision_id> <name> <build_cmd> [key=value ...]\n  keys: repo_url, repo_ref")
 	}
-	body := map[string]any{
-		"revision_id": args[1],
-		"name":        args[2],
-		"build_cmd":   args[3],
+	params := anandfactory.ProgramCreateParams{
+		RevisionID: args[1],
+		Name:       args[2],
+		BuildCmd:   args[3],
 	}
 	for _, arg := range args[4:] {
 		parts := strings.SplitN(arg, "=", 2)
@@ -781,15 +831,22 @@ func cmdProgramCreate(c *client, args []string) error {
 			continue
 		}
 		switch parts[0] {
-		case "repo_url", "repo_ref":
-			body[parts[0]] = parts[1]
+		case "repo_url":
+			params.RepoURL = parts[1]
+		case "repo_ref":
+			params.RepoRef = parts[1]
 		}
 	}
-	data, err := c.post("/products/"+args[0]+"/programs", body)
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/products/"+args[0]+"/programs", params)
+		c.printResult(data)
+		return nil
+	}
+	program, err := c.sdk.CreateProgram(c.ctx(), args[0], params)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(program)
 	return nil
 }
 
@@ -798,11 +855,11 @@ func cmdProgramGet(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: programs get <program_id>")
 	}
-	data, err := c.get("/programs/" + id)
+	program, err := c.sdk.GetProgram(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(program)
 	return nil
 }
 
@@ -811,26 +868,41 @@ func cmdProgramUpdate(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: programs update <program_id> [name=<val>] [build_cmd=<val>] [repo_url=<val>] [repo_ref=<val>]")
 	}
-	updates := map[string]any{}
+	var params anandfactory.ProgramUpdateParams
+	hasUpdate := false
 	for _, arg := range args[1:] {
 		parts := strings.SplitN(arg, "=", 2)
 		if len(parts) != 2 {
 			continue
 		}
-		key, val := parts[0], parts[1]
-		switch key {
-		case "name", "build_cmd", "repo_url", "repo_ref":
-			updates[key] = val
+		switch parts[0] {
+		case "name":
+			params.Name = parts[1]
+			hasUpdate = true
+		case "build_cmd":
+			params.BuildCmd = parts[1]
+			hasUpdate = true
+		case "repo_url":
+			params.RepoURL = parts[1]
+			hasUpdate = true
+		case "repo_ref":
+			params.RepoRef = parts[1]
+			hasUpdate = true
 		}
 	}
-	if len(updates) == 0 {
+	if !hasUpdate {
 		return fmt.Errorf("no fields to update")
 	}
-	data, err := c.put("/programs/"+id, updates)
+	if c.dryRun {
+		data, _ := c.dryRunResult("PUT", "/programs/"+id, params)
+		c.printResult(data)
+		return nil
+	}
+	program, err := c.sdk.UpdateProgram(c.ctx(), id, params)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(program)
 	return nil
 }
 
@@ -839,11 +911,15 @@ func cmdProgramDelete(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: programs delete <program_id>")
 	}
-	data, err := c.del("/programs/" + id)
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", "/programs/"+id, nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.DeleteProgram(c.ctx(), id); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Program deleted.")
 	return nil
 }
 
@@ -854,26 +930,24 @@ func cmdFileList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: files list <revision_id>")
 	}
-	data, err := c.get("/revisions/" + revID + "/files")
+	files, err := c.sdk.ListRevisionFiles(c.ctx(), revID)
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data)
+		c.printAnyResult(files)
 		return nil
 	}
-	var items []map[string]any
-	json.Unmarshal(data, &items)
-	if len(items) == 0 {
+	if len(files) == 0 {
 		fmt.Println("No files found.")
 		return nil
 	}
 	var rows [][]string
-	for _, f := range items {
-		rows = append(rows, []string{jsonStr(f, "id"), jsonStr(f, "filename"), jsonStr(f, "category"), jsonStr(f, "part"), jsonStr(f, "phase")})
+	for _, f := range files {
+		rows = append(rows, []string{fmt.Sprint(f.ID), f.FileName, f.Category, f.Part, f.Phase})
 	}
 	c.printTable([]string{"ID", "FILENAME", "CATEGORY", "PART", "PHASE"}, rows)
-	fmt.Fprintf(os.Stderr, "\n%d file(s). Use --json for full detail.\n", len(items))
+	fmt.Fprintf(os.Stderr, "\n%d file(s). Use --json for full detail.\n", len(files))
 	return nil
 }
 
@@ -890,22 +964,29 @@ func cmdFileUpload(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: files upload <revision_id> <category> <file_path> [part=X] [phase=X] [description=X]")
 	}
-
-	var extraFields []string
+	params := anandfactory.FileUploadParams{Category: category}
 	for _, a := range args[3:] {
 		if k, v, ok := strings.Cut(a, "="); ok {
 			switch k {
-			case "part", "phase", "description":
-				extraFields = append(extraFields, k, v)
+			case "part":
+				params.Part = v
+			case "phase":
+				params.Phase = v
+			case "description":
+				params.Description = v
 			}
 		}
 	}
-
-	data, err := c.uploadFile("/revisions/"+revID+"/files", "file", filePath, category, extraFields...)
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/revisions/"+revID+"/files", params)
+		c.printResult(data)
+		return nil
+	}
+	file, err := c.sdk.UploadRevisionFile(c.ctx(), revID, filePath, params)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(file)
 	return nil
 }
 
@@ -914,23 +995,43 @@ func cmdFileUpdate(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: files update <file_id> [part=X] [phase=X] [description=X] [category=X]")
 	}
-	body := map[string]any{}
+	fileID, err := strconv.ParseUint(id, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid file ID: %s", id)
+	}
+	var params anandfactory.FileUpdateParams
+	hasUpdate := false
 	for _, a := range args[1:] {
 		if k, v, ok := strings.Cut(a, "="); ok {
 			switch k {
-			case "part", "phase", "description", "category":
-				body[k] = v
+			case "part":
+				params.Part = v
+				hasUpdate = true
+			case "phase":
+				params.Phase = v
+				hasUpdate = true
+			case "description":
+				params.Description = v
+				hasUpdate = true
+			case "category":
+				params.Category = v
+				hasUpdate = true
 			}
 		}
 	}
-	if len(body) == 0 {
+	if !hasUpdate {
 		return fmt.Errorf("usage: files update <file_id> [part=X] [phase=X] [description=X] [category=X]")
 	}
-	data, err := c.patch("/revision-files/"+id, body)
+	if c.dryRun {
+		data, _ := c.dryRunResult("PATCH", fmt.Sprintf("/revision-files/%d", fileID), params)
+		c.printResult(data)
+		return nil
+	}
+	file, err := c.sdk.UpdateRevisionFile(c.ctx(), uint(fileID), params)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(file)
 	return nil
 }
 
@@ -939,11 +1040,19 @@ func cmdFileDelete(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: files delete <file_id>")
 	}
-	data, err := c.del("/revision-files/" + id)
+	fileID, err := strconv.ParseUint(id, 10, 64)
 	if err != nil {
+		return fmt.Errorf("invalid file ID: %s", id)
+	}
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", fmt.Sprintf("/revision-files/%d", fileID), nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.DeleteRevisionFile(c.ctx(), uint(fileID)); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("File deleted.")
 	return nil
 }
 
@@ -952,37 +1061,35 @@ func cmdFileDownloadLogs(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: files downloads <revision_id>")
 	}
-	data, err := c.get("/revisions/" + revID + "/files/downloads")
+	logs, err := c.sdk.ListFileDownloadLogs(c.ctx(), revID)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(logs)
 	return nil
 }
 
 // --- Stations ---
 
 func cmdStationList(c *client) error {
-	data, err := c.get("/stations")
+	stations, err := c.sdk.ListStations(c.ctx())
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data, "anandfactory stations get <id>", "anandfactory stations build <id> <target>")
+		c.printAnyResult(stations, "anandfactory stations get <id>", "anandfactory stations build <id> <target>")
 		return nil
 	}
-	var items []map[string]any
-	json.Unmarshal(data, &items)
-	if len(items) == 0 {
+	if len(stations) == 0 {
 		fmt.Println("No stations found.")
 		return nil
 	}
 	var rows [][]string
-	for _, s := range items {
-		rows = append(rows, []string{truncID(jsonStr(s, "id")), jsonStr(s, "location"), jsonStr(s, "operator"), parseTime(jsonStr(s, "created_at"))})
+	for _, s := range stations {
+		rows = append(rows, []string{truncID(s.ID), s.Location, s.Operator, parseTime(s.CreatedAt.Format("2006-01-02T15:04:05Z"))})
 	}
 	c.printTable([]string{"ID", "LOCATION", "OPERATOR", "CREATED"}, rows)
-	fmt.Fprintf(os.Stderr, "\n%d station(s). Use --json for full detail.\n", len(items))
+	fmt.Fprintf(os.Stderr, "\n%d station(s). Use --json for full detail.\n", len(stations))
 	return nil
 }
 
@@ -990,39 +1097,41 @@ func cmdStationCreate(c *client, args []string) error {
 	if len(args) < 2 {
 		return fmt.Errorf("usage: stations create <location> <operator> [--product <id>] [--revision <id>] [--program <id>]")
 	}
-	data, err := c.post("/stations", map[string]string{
-		"location": args[0],
-		"operator": args[1],
-	})
+	params := anandfactory.StationCreateParams{
+		Location: args[0],
+		Operator: args[1],
+	}
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/stations", params)
+		c.printResult(data)
+		return nil
+	}
+	station, err := c.sdk.CreateStation(c.ctx(), params)
 	if err != nil {
 		return err
 	}
-
-	var resp map[string]any
-	_ = json.Unmarshal(data, &resp)
-	stationID := jsonStr(resp, "id")
+	stationID := station.Station.ID
 	productID := flagVal(os.Args, "--product")
 	revisionID := flagVal(os.Args, "--revision")
 	programID := flagVal(os.Args, "--program")
 	if stationID != "" {
 		if productID != "" {
-			if _, err := c.post("/stations/"+stationID+"/products/"+productID, nil); err != nil {
+			if err := c.sdk.AssignStationProduct(c.ctx(), stationID, productID); err != nil {
 				fmt.Fprintf(os.Stderr, "warning: assign product failed: %v\n", err)
 			}
 		}
 		if revisionID != "" {
-			if _, err := c.post("/stations/"+stationID+"/revisions/"+revisionID, nil); err != nil {
+			if err := c.sdk.AssignStationRevision(c.ctx(), stationID, revisionID); err != nil {
 				fmt.Fprintf(os.Stderr, "warning: assign revision failed: %v\n", err)
 			}
 		}
 		if programID != "" {
-			if _, err := c.post("/stations/"+stationID+"/programs/"+programID, nil); err != nil {
+			if err := c.sdk.AssignStationProgram(c.ctx(), stationID, programID); err != nil {
 				fmt.Fprintf(os.Stderr, "warning: assign program failed: %v\n", err)
 			}
 		}
 	}
-
-	c.printResult(data,
+	c.printAnyResult(station,
 		"anandfactory stations assign <station_id> product <product_id>",
 		"anandfactory stations build <station_id> <target>",
 		"anandfactory station-access grant <station_id> <org_id>",
@@ -1035,11 +1144,11 @@ func cmdStationGet(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: stations get <station_id>")
 	}
-	data, err := c.get("/stations/" + id)
+	station, err := c.sdk.GetStation(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
+	c.printAnyResult(station,
 		fmt.Sprintf("anandfactory stations build %s <target>", id),
 		fmt.Sprintf("anandfactory stations download %s <target>", id),
 		fmt.Sprintf("anandfactory stations build-config %s", id),
@@ -1054,29 +1163,37 @@ func cmdStationUpdate(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: stations update <station_id> [location=<val>] [operator=<val>]")
 	}
-
-	updates := map[string]string{}
+	var params anandfactory.StationUpdateParams
+	hasUpdate := false
 	for _, a := range args[1:] {
 		parts := strings.SplitN(a, "=", 2)
 		if len(parts) != 2 {
 			return fmt.Errorf("invalid field: %s (use field=value)", a)
 		}
 		switch parts[0] {
-		case "location", "operator":
-			updates[parts[0]] = parts[1]
+		case "location":
+			params.Location = parts[1]
+			hasUpdate = true
+		case "operator":
+			params.Operator = parts[1]
+			hasUpdate = true
 		default:
 			return fmt.Errorf("unknown field: %s (valid: location, operator)", parts[0])
 		}
 	}
-	if len(updates) == 0 {
+	if !hasUpdate {
 		return fmt.Errorf("no fields to update")
 	}
-
-	data, err := c.put("/stations/"+id, updates)
+	if c.dryRun {
+		data, _ := c.dryRunResult("PUT", "/stations/"+id, params)
+		c.printResult(data)
+		return nil
+	}
+	station, err := c.sdk.UpdateStation(c.ctx(), id, params)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(station)
 	return nil
 }
 
@@ -1085,11 +1202,15 @@ func cmdStationDelete(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: stations delete <station_id>")
 	}
-	data, err := c.del("/stations/" + id)
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", "/stations/"+id, nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.DeleteStation(c.ctx(), id); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Station deleted.")
 	return nil
 }
 
@@ -1098,28 +1219,28 @@ func cmdStationAssign(c *client, args []string) error {
 		return fmt.Errorf("usage: stations assign <station_id> <product|revision|program> <id>")
 	}
 	stationID, kind, targetID := args[0], args[1], args[2]
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/stations/"+stationID+"/"+kind+"s/"+targetID, nil)
+		c.printResult(data)
+		return nil
+	}
 	switch kind {
 	case "product":
-		data, err := c.post("/stations/"+stationID+"/products/"+targetID, nil)
-		if err != nil {
+		if err := c.sdk.AssignStationProduct(c.ctx(), stationID, targetID); err != nil {
 			return err
 		}
-		c.printResult(data)
 	case "revision":
-		data, err := c.post("/stations/"+stationID+"/revisions/"+targetID, nil)
-		if err != nil {
+		if err := c.sdk.AssignStationRevision(c.ctx(), stationID, targetID); err != nil {
 			return err
 		}
-		c.printResult(data)
 	case "program":
-		data, err := c.post("/stations/"+stationID+"/programs/"+targetID, nil)
-		if err != nil {
+		if err := c.sdk.AssignStationProgram(c.ctx(), stationID, targetID); err != nil {
 			return err
 		}
-		c.printResult(data)
 	default:
 		return fmt.Errorf("unknown type: %s (valid: product, revision, program)", kind)
 	}
+	fmt.Printf("Assigned %s to station.\n", kind)
 	return nil
 }
 
@@ -1128,28 +1249,28 @@ func cmdStationUnassign(c *client, args []string) error {
 		return fmt.Errorf("usage: stations unassign <station_id> <product|revision|program> <id>")
 	}
 	stationID, kind, targetID := args[0], args[1], args[2]
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", "/stations/"+stationID+"/"+kind+"s/"+targetID, nil)
+		c.printResult(data)
+		return nil
+	}
 	switch kind {
 	case "product":
-		data, err := c.del("/stations/" + stationID + "/products/" + targetID)
-		if err != nil {
+		if err := c.sdk.UnassignStationProduct(c.ctx(), stationID, targetID); err != nil {
 			return err
 		}
-		c.printResult(data)
 	case "revision":
-		data, err := c.del("/stations/" + stationID + "/revisions/" + targetID)
-		if err != nil {
+		if err := c.sdk.UnassignStationRevision(c.ctx(), stationID, targetID); err != nil {
 			return err
 		}
-		c.printResult(data)
 	case "program":
-		data, err := c.del("/stations/" + stationID + "/programs/" + targetID)
-		if err != nil {
+		if err := c.sdk.UnassignStationProgram(c.ctx(), stationID, targetID); err != nil {
 			return err
 		}
-		c.printResult(data)
 	default:
 		return fmt.Errorf("unknown type: %s (valid: product, revision, program)", kind)
 	}
+	fmt.Printf("Unassigned %s from station.\n", kind)
 	return nil
 }
 
@@ -1162,14 +1283,20 @@ func cmdStationBuild(c *client, args []string) error {
 	if len(args) > 1 {
 		target = args[1]
 	}
-	programID := flagVal(os.Args, "--program")
-	qs := ""
-	if programID != "" {
-		qs = "?program_id=" + programID
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/stations/"+id+"/build/"+target, nil)
+		c.printResult(data)
+		return nil
 	}
 	bc := []string{fmt.Sprintf("anandfactory stations download %s %s", id, target)}
 	if target == "all" {
-		data, err := c.post("/stations/"+id+"/build?target=all"+strings.TrimPrefix(qs, "?"), nil)
+		// BuildStation SDK doesn't handle "all" target with query params directly; use raw
+		programID := flagVal(os.Args, "--program")
+		qs := ""
+		if programID != "" {
+			qs = "&program_id=" + programID
+		}
+		data, err := c.post("/stations/"+id+"/build?target=all"+qs, nil)
 		if err != nil {
 			return err
 		}
@@ -1179,11 +1306,11 @@ func cmdStationBuild(c *client, args []string) error {
 		)
 		return nil
 	}
-	data, err := c.post("/stations/"+id+"/build/"+target+qs, nil)
+	result, err := c.sdk.BuildStation(c.ctx(), id, target)
 	if err != nil {
 		return err
 	}
-	c.printResult(data, bc...)
+	c.printAnyResult(result, bc...)
 	return nil
 }
 
@@ -1200,42 +1327,38 @@ func cmdStationDownload(c *client, args []string) error {
 	if len(args) > 2 {
 		userDest = args[2]
 	}
-	path := "/stations/" + id + "/download/" + target
-	programID := flagVal(os.Args, "--program")
-	if programID != "" {
-		path += "?program_id=" + programID
-	}
-
 	destPath := userDest
 	if destPath == "" {
 		destPath = fmt.Sprintf("station-%s-%s.zip", id[:min(8, len(id))], target)
 	}
-	return c.downloadFile(path, destPath, userDest == "")
+	if err := c.sdk.DownloadStationBinary(c.ctx(), id, target, destPath); err != nil {
+		return err
+	}
+	fmt.Printf("Downloaded to %s\n", destPath)
+	return nil
 }
 
 // --- Program Releases ---
 
 func cmdProgramReleaseList(c *client) error {
-	data, err := c.get("/program-releases")
+	releases, err := c.sdk.ListAllReleases(c.ctx())
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data)
+		c.printAnyResult(releases)
 		return nil
 	}
-	var items []map[string]any
-	json.Unmarshal(data, &items)
-	if len(items) == 0 {
+	if len(releases) == 0 {
 		fmt.Println("No program releases found.")
 		return nil
 	}
 	var rows [][]string
-	for _, r := range items {
-		rows = append(rows, []string{truncID(jsonStr(r, "id")), jsonStr(r, "version"), jsonStr(r, "status"), parseTime(jsonStr(r, "created_at"))})
+	for _, r := range releases {
+		rows = append(rows, []string{truncID(r.ID), r.Version, r.Status, parseTime(r.CreatedAt.Format("2006-01-02T15:04:05Z"))})
 	}
 	c.printTable([]string{"ID", "VERSION", "STATUS", "CREATED"}, rows)
-	fmt.Fprintf(os.Stderr, "\n%d release(s). Use --json for full detail.\n", len(items))
+	fmt.Fprintf(os.Stderr, "\n%d release(s). Use --json for full detail.\n", len(releases))
 	return nil
 }
 
@@ -1244,11 +1367,11 @@ func cmdProgramReleaseGet(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: program-releases get <id>")
 	}
-	data, err := c.get("/program-releases/" + id)
+	release, err := c.sdk.GetProgramRelease(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(release)
 	return nil
 }
 
@@ -1257,16 +1380,22 @@ func cmdProgramReleaseRuns(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: program-releases runs <id> [--verdict PASS|FAIL]")
 	}
-	path := "/program-releases/" + id + "/runs"
-	verdict := flagVal(os.Args, "--verdict")
-	if verdict != "" {
-		path += "?verdict=" + verdict
-	}
-	data, err := c.get(path)
+	runs, err := c.sdk.ListProgramReleaseRuns(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	// Filter by verdict if specified
+	verdict := flagVal(os.Args, "--verdict")
+	if verdict != "" {
+		var filtered []anandfactory.TestRun
+		for _, r := range runs {
+			if strings.EqualFold(r.Verdict, verdict) {
+				filtered = append(filtered, r)
+			}
+		}
+		runs = filtered
+	}
+	c.printAnyResult(runs)
 	return nil
 }
 
@@ -1277,26 +1406,24 @@ func cmdReleaseList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: releases list <program_id>")
 	}
-	data, err := c.get("/programs/" + programID + "/releases")
+	releases, err := c.sdk.ListReleases(c.ctx(), programID)
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data)
+		c.printAnyResult(releases)
 		return nil
 	}
-	var items []map[string]any
-	json.Unmarshal(data, &items)
-	if len(items) == 0 {
+	if len(releases) == 0 {
 		fmt.Println("No releases found.")
 		return nil
 	}
 	var rows [][]string
-	for _, r := range items {
-		rows = append(rows, []string{truncID(jsonStr(r, "id")), jsonStr(r, "version"), jsonStr(r, "status"), jsonStr(r, "build_ref"), parseTime(jsonStr(r, "created_at"))})
+	for _, r := range releases {
+		rows = append(rows, []string{truncID(r.ID), r.Version, r.Status, r.BuildRef, parseTime(r.CreatedAt.Format("2006-01-02T15:04:05Z"))})
 	}
 	c.printTable([]string{"ID", "VERSION", "STATUS", "REF", "CREATED"}, rows)
-	fmt.Fprintf(os.Stderr, "\n%d release(s). Use --json for full detail.\n", len(items))
+	fmt.Fprintf(os.Stderr, "\n%d release(s). Use --json for full detail.\n", len(releases))
 	return nil
 }
 
@@ -1304,43 +1431,67 @@ func cmdReleaseCreate(c *client, args []string) error {
 	if len(args) < 2 {
 		return fmt.Errorf("usage: releases create <program_id> <version> [notes=<text>] [build_ref=<ref>] [status=draft|published]\n       releases create <program_id> version=<ver> [notes=<text>] [build_ref=<ref>] [status=draft|published]")
 	}
-	body := map[string]string{}
-	// Accept version as positional arg[1] or as version=<val> named param
+	var params anandfactory.ReleaseCreateParams
+	publishAfter := false
 	if strings.Contains(args[1], "=") {
-		// All remaining args are named params
 		for _, arg := range args[1:] {
 			parts := strings.SplitN(arg, "=", 2)
 			if len(parts) == 2 {
 				switch parts[0] {
-				case "version", "notes", "build_ref", "status":
-					body[parts[0]] = parts[1]
+				case "version":
+					params.Version = parts[1]
+				case "notes":
+					params.Notes = parts[1]
+				case "build_ref":
+					params.BuildRef = parts[1]
+				case "status":
+					if parts[1] == "published" {
+						publishAfter = true
+					}
 				default:
 					return fmt.Errorf("unknown parameter %q (valid: version, notes, build_ref, status)", parts[0])
 				}
 			}
 		}
 	} else {
-		body["version"] = args[1]
+		params.Version = args[1]
 		for _, arg := range args[2:] {
 			parts := strings.SplitN(arg, "=", 2)
 			if len(parts) == 2 {
 				switch parts[0] {
-				case "notes", "build_ref", "status":
-					body[parts[0]] = parts[1]
+				case "notes":
+					params.Notes = parts[1]
+				case "build_ref":
+					params.BuildRef = parts[1]
+				case "status":
+					if parts[1] == "published" {
+						publishAfter = true
+					}
 				default:
 					return fmt.Errorf("unknown parameter %q (valid: notes, build_ref, status)", parts[0])
 				}
 			}
 		}
 	}
-	if body["version"] == "" {
+	if params.Version == "" {
 		return fmt.Errorf("version is required: releases create <program_id> version=<ver>")
 	}
-	data, err := c.post("/programs/"+args[0]+"/releases", body)
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/programs/"+args[0]+"/releases", params)
+		c.printResult(data)
+		return nil
+	}
+	release, err := c.sdk.CreateRelease(c.ctx(), args[0], params)
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
+	if publishAfter {
+		release, err = c.sdk.PublishRelease(c.ctx(), release.ID)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "warning: publish failed: %v\n", err)
+		}
+	}
+	c.printAnyResult(release,
 		"anandfactory releases update <id> status=published",
 		"anandfactory stations build <station_id> <target>",
 	)
@@ -1352,11 +1503,11 @@ func cmdReleaseGet(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: releases get <release_id>")
 	}
-	data, err := c.get("/releases/" + id)
+	release, err := c.sdk.GetRelease(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(release)
 	return nil
 }
 
@@ -1365,24 +1516,37 @@ func cmdReleaseUpdate(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: releases update <release_id> [version=<v>] [notes=<text>] [build_ref=<ref>] [status=draft|published]")
 	}
-	updates := map[string]string{}
+	var params anandfactory.ReleaseUpdateParams
+	hasUpdate := false
 	for _, arg := range args[1:] {
 		parts := strings.SplitN(arg, "=", 2)
 		if len(parts) == 2 {
 			switch parts[0] {
-			case "version", "notes", "build_ref", "status":
-				updates[parts[0]] = parts[1]
+			case "status":
+				params.Status = parts[1]
+				hasUpdate = true
+			case "notes":
+				params.Notes = parts[1]
+				hasUpdate = true
+			case "git_commit":
+				params.GitCommit = parts[1]
+				hasUpdate = true
 			}
 		}
 	}
-	if len(updates) == 0 {
+	if !hasUpdate {
 		return fmt.Errorf("no fields to update")
 	}
-	data, err := c.patch("/releases/"+id, updates)
+	if c.dryRun {
+		data, _ := c.dryRunResult("PATCH", "/releases/"+id, params)
+		c.printResult(data)
+		return nil
+	}
+	release, err := c.sdk.UpdateRelease(c.ctx(), id, params)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(release)
 	return nil
 }
 
@@ -1391,11 +1555,15 @@ func cmdReleaseDelete(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: releases delete <release_id>")
 	}
-	data, err := c.del("/releases/" + id)
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", "/releases/"+id, nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.DeleteRelease(c.ctx(), id); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Release deleted.")
 	return nil
 }
 
@@ -1404,11 +1572,11 @@ func cmdReleaseLatest(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: releases latest <program_id>")
 	}
-	data, err := c.get("/programs/" + programID + "/releases/latest")
+	release, err := c.sdk.LatestRelease(c.ctx(), programID)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(release)
 	return nil
 }
 
@@ -1419,11 +1587,11 @@ func cmdStationAccessList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: station-access list <station_id>")
 	}
-	data, err := c.get("/stations/" + stationID + "/access")
+	acl, err := c.sdk.ListStationAccess(c.ctx(), stationID)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(acl)
 	return nil
 }
 
@@ -1440,14 +1608,15 @@ func cmdStationAccessGrant(c *client, args []string) error {
 	if len(args) > 2 {
 		role = args[2]
 	}
-	data, err := c.post("/stations/"+stationID+"/access", map[string]string{
-		"org_id": orgID,
-		"role":   role,
-	})
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/stations/"+stationID+"/access", map[string]string{"org_id": orgID, "role": role})
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.GrantStationAccess(c.ctx(), stationID, orgID, role); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Access granted.")
 	return nil
 }
 
@@ -1460,11 +1629,15 @@ func cmdStationAccessRevoke(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: station-access revoke <station_id> <org_id>")
 	}
-	data, err := c.del("/stations/" + stationID + "/access/" + orgID)
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", "/stations/"+stationID+"/access/"+orgID, nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.RevokeStationAccess(c.ctx(), stationID, orgID); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Access revoked.")
 	return nil
 }
 
@@ -1475,11 +1648,11 @@ func cmdStationBuildConfig(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: stations build-config <station_id>")
 	}
-	data, err := c.get("/stations/" + id + "/build-config")
+	cfg, err := c.sdk.GetBuildConfig(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(cfg)
 	return nil
 }
 
@@ -1546,11 +1719,11 @@ func cmdRunGet(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: runs get <station_id> <run_id>")
 	}
-	data, err := c.get("/stations/" + stationID + "/runs/" + runID)
+	run, err := c.sdk.GetRun(c.ctx(), stationID, runID)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(run)
 	return nil
 }
 
@@ -1867,26 +2040,24 @@ Results file (system_results.json):
 // --- Orgs ---
 
 func cmdOrgList(c *client) error {
-	data, err := c.get("/orgs")
+	orgs, err := c.sdk.ListOrgs(c.ctx())
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data)
+		c.printAnyResult(orgs)
 		return nil
 	}
-	var items []map[string]any
-	json.Unmarshal(data, &items)
-	if len(items) == 0 {
+	if len(orgs) == 0 {
 		fmt.Println("No organizations found.")
 		return nil
 	}
 	var rows [][]string
-	for _, o := range items {
-		rows = append(rows, []string{truncID(jsonStr(o, "id")), jsonStr(o, "name"), parseTime(jsonStr(o, "created_at"))})
+	for _, o := range orgs {
+		rows = append(rows, []string{truncID(o.ID), o.Name, parseTime(o.CreatedAt.Format("2006-01-02T15:04:05Z"))})
 	}
 	c.printTable([]string{"ID", "NAME", "CREATED"}, rows)
-	fmt.Fprintf(os.Stderr, "\n%d org(s). Use --json for full detail.\n", len(items))
+	fmt.Fprintf(os.Stderr, "\n%d org(s). Use --json for full detail.\n", len(orgs))
 	return nil
 }
 
@@ -1895,11 +2066,16 @@ func cmdOrgCreate(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: orgs create <name>")
 	}
-	data, err := c.post("/orgs", map[string]string{"name": name})
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/orgs", map[string]string{"name": name})
+		c.printResult(data)
+		return nil
+	}
+	org, err := c.sdk.CreateOrg(c.ctx(), name)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(org)
 	return nil
 }
 
@@ -1908,11 +2084,11 @@ func cmdOrgGet(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: orgs get <org_id>")
 	}
-	data, err := c.get("/orgs/" + id)
+	org, err := c.sdk.GetOrg(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(org)
 	return nil
 }
 
@@ -1921,11 +2097,16 @@ func cmdOrgRegen(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: orgs regen <org_id>")
 	}
-	data, err := c.post("/orgs/"+id+"/regen", nil)
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/orgs/"+id+"/regen", nil)
+		c.printResult(data)
+		return nil
+	}
+	token, err := c.sdk.RegenOrgToken(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(map[string]string{"token": token})
 	return nil
 }
 
@@ -1934,11 +2115,15 @@ func cmdOrgDelete(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: orgs delete <org_id>")
 	}
-	data, err := c.del("/orgs/" + id)
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", "/orgs/"+id, nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.DeleteOrg(c.ctx(), id); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Organization deleted.")
 	return nil
 }
 
@@ -1948,34 +2133,36 @@ func cmdOrgLogoUpload(c *client, args []string) error {
 	}
 	orgID := args[0]
 	logoFile := args[1]
-	data, err := c.uploadFile("/orgs/"+orgID+"/logo", "logo", logoFile, "")
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/orgs/"+orgID+"/logo", map[string]string{"file": logoFile})
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.UploadOrgLogo(c.ctx(), orgID, logoFile); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Logo uploaded.")
 	return nil
 }
 
 // --- Roles ---
 
 func cmdRoleList(c *client) error {
-	data, err := c.get("/roles")
+	roles, err := c.sdk.ListRoles(c.ctx())
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data)
+		c.printAnyResult(roles)
 		return nil
 	}
-	var items []map[string]any
-	json.Unmarshal(data, &items)
-	if len(items) == 0 {
+	if len(roles) == 0 {
 		fmt.Println("No roles found.")
 		return nil
 	}
 	var rows [][]string
-	for _, r := range items {
-		rows = append(rows, []string{jsonStr(r, "id"), jsonStr(r, "name")})
+	for _, r := range roles {
+		rows = append(rows, []string{r.ID, r.Name})
 	}
 	c.printTable([]string{"ID", "NAME"}, rows)
 	return nil
@@ -1986,11 +2173,11 @@ func cmdRoleGet(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: roles get <role_id>")
 	}
-	data, err := c.get("/roles/" + id)
+	role, err := c.sdk.GetRole(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(role)
 	return nil
 }
 
@@ -2001,11 +2188,11 @@ func cmdRevisionProgramList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: revision-programs list <revision_id>")
 	}
-	data, err := c.get("/revisions/" + revID + "/programs")
+	programs, err := c.sdk.ListRevisionPrograms(c.ctx(), revID)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(programs)
 	return nil
 }
 
@@ -2018,11 +2205,15 @@ func cmdRevisionProgramAssign(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: revision-programs assign <revision_id> <program_id>")
 	}
-	data, err := c.post("/revisions/"+revID+"/programs/"+progID, nil)
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/revisions/"+revID+"/programs/"+progID, nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.AssignRevisionProgram(c.ctx(), revID, progID); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Program assigned to revision.")
 	return nil
 }
 
@@ -2035,11 +2226,15 @@ func cmdRevisionProgramUnassign(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: revision-programs unassign <revision_id> <program_id>")
 	}
-	data, err := c.del("/revisions/" + revID + "/programs/" + progID)
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", "/revisions/"+revID+"/programs/"+progID, nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.UnassignRevisionProgram(c.ctx(), revID, progID); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Program unassigned from revision.")
 	return nil
 }
 
@@ -2054,11 +2249,16 @@ func cmdReleaseUploadSource(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: releases upload-source <release_id> <file_path>")
 	}
-	data, err := c.uploadFile("/releases/"+id+"/source", "source", filePath, "")
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/releases/"+id+"/source", map[string]string{"file": filePath})
+		c.printResult(data)
+		return nil
+	}
+	release, err := c.sdk.UploadReleaseSource(c.ctx(), id, filePath)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(release)
 	return nil
 }
 
@@ -2071,11 +2271,16 @@ func cmdReleaseUploadBinary(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: releases upload-binary <release_id> <file_path>")
 	}
-	data, err := c.uploadFile("/releases/"+id+"/binary", "binary", filePath, "")
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/releases/"+id+"/binary", map[string]string{"file": filePath})
+		c.printResult(data)
+		return nil
+	}
+	release, err := c.sdk.UploadReleaseBinary(c.ctx(), id, filePath)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(release)
 	return nil
 }
 
@@ -2128,26 +2333,24 @@ func cmdRevPatchList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: patches list <revision_id>")
 	}
-	data, err := c.get("/revisions/" + revID + "/patches")
+	patches, err := c.sdk.ListPatches(c.ctx(), revID)
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data)
+		c.printAnyResult(patches)
 		return nil
 	}
-	var items []map[string]any
-	json.Unmarshal(data, &items)
-	if len(items) == 0 {
+	if len(patches) == 0 {
 		fmt.Println("No patches found.")
 		return nil
 	}
 	var rows [][]string
-	for _, p := range items {
-		rows = append(rows, []string{truncID(jsonStr(p, "id")), jsonStr(p, "subject"), jsonStr(p, "status"), parseTime(jsonStr(p, "created_at"))})
+	for _, p := range patches {
+		rows = append(rows, []string{truncID(p.ID), p.Subject, p.Status, parseTime(p.CreatedAt.Format("2006-01-02T15:04:05Z"))})
 	}
 	c.printTable([]string{"ID", "SUBJECT", "STATUS", "CREATED"}, rows)
-	fmt.Fprintf(os.Stderr, "\n%d patch(es). Use --json for full detail.\n", len(items))
+	fmt.Fprintf(os.Stderr, "\n%d patch(es). Use --json for full detail.\n", len(patches))
 	return nil
 }
 
@@ -2161,14 +2364,19 @@ func cmdRevPatchCreate(c *client, args []string) error {
 		return fmt.Errorf("usage: patches create <revision_id> <subject> [--body <text>]")
 	}
 	body := flagVal(os.Args, "--body")
-	data, err := c.post("/revisions/"+revID+"/patches", map[string]string{
-		"subject": subject,
-		"body":    body,
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/revisions/"+revID+"/patches", map[string]string{"subject": subject, "body": body})
+		c.printResult(data)
+		return nil
+	}
+	patch, err := c.sdk.CreatePatch(c.ctx(), revID, anandfactory.PatchCreateParams{
+		Subject: subject,
+		Body:    body,
 	})
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "patches upload <patch_id> <file>", "patches comment <patch_id> <message>", "patches submit <patch_id>")
+	c.printAnyResult(patch, "patches upload <patch_id> <file>", "patches comment <patch_id> <message>", "patches submit <patch_id>")
 	return nil
 }
 
@@ -2177,11 +2385,11 @@ func cmdRevPatchShow(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: patches show <patch_id>")
 	}
-	data, err := c.get("/patches/" + id)
+	patch, err := c.sdk.GetPatch(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(patch)
 	return nil
 }
 
@@ -2191,16 +2399,26 @@ func cmdRevPatchUpload(c *client, args []string) error {
 	}
 	patchID := args[0]
 	filePath := args[1]
-	replacesID := flagVal(os.Args, "--replaces")
-	extraFields := []string{}
-	if replacesID != "" {
-		extraFields = append(extraFields, "replaces_file_id", replacesID)
+	replacesStr := flagVal(os.Args, "--replaces")
+	var replacesID *uint
+	if replacesStr != "" {
+		v, err := strconv.ParseUint(replacesStr, 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid --replaces value: %v", err)
+		}
+		u := uint(v)
+		replacesID = &u
 	}
-	data, err := c.uploadFile("/patches/"+patchID+"/files", "file", filePath, "", extraFields...)
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/patches/"+patchID+"/files", map[string]string{"file": filePath})
+		c.printResult(data)
+		return nil
+	}
+	pf, err := c.sdk.UploadPatchFile(c.ctx(), patchID, filePath, replacesID)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(pf)
 	return nil
 }
 
@@ -2210,13 +2428,16 @@ func cmdRevPatchComment(c *client, args []string) error {
 	}
 	patchID := args[0]
 	message := strings.Join(args[1:], " ")
-	data, err := c.post("/patches/"+patchID+"/comments", map[string]string{
-		"body": message,
-	})
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/patches/"+patchID+"/comments", map[string]string{"body": message})
+		c.printResult(data)
+		return nil
+	}
+	comment, err := c.sdk.CreatePatchComment(c.ctx(), patchID, message)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(comment)
 	return nil
 }
 
@@ -2226,13 +2447,15 @@ func cmdRevPatchLinkRun(c *client, args []string) error {
 	}
 	patchID := args[0]
 	runID := args[1]
-	data, err := c.post("/patches/"+patchID+"/runs", map[string]string{
-		"test_run_id": runID,
-	})
-	if err != nil {
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/patches/"+patchID+"/runs", map[string]string{"test_run_id": runID})
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.LinkPatchRun(c.ctx(), patchID, runID); err != nil {
 		return err
 	}
-	c.printResult(data)
+	fmt.Println("Run linked to patch.")
 	return nil
 }
 
@@ -2241,11 +2464,16 @@ func cmdRevPatchSubmit(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: patches submit <patch_id>")
 	}
-	data, err := c.post("/patches/"+id+"/submit", nil)
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/patches/"+id+"/submit", nil)
+		c.printResult(data)
+		return nil
+	}
+	patch, err := c.sdk.SubmitPatch(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(patch)
 	return nil
 }
 
@@ -2254,11 +2482,16 @@ func cmdRevPatchApply(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: patches apply <patch_id>")
 	}
-	data, err := c.post("/patches/"+id+"/apply", nil)
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/patches/"+id+"/apply", nil)
+		c.printResult(data)
+		return nil
+	}
+	patch, err := c.sdk.ApplyPatch(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(patch)
 	return nil
 }
 
@@ -2268,13 +2501,16 @@ func cmdRevPatchReject(c *client, args []string) error {
 	}
 	patchID := args[0]
 	reason := strings.Join(args[1:], " ")
-	data, err := c.post("/patches/"+patchID+"/reject", map[string]string{
-		"reason": reason,
-	})
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/patches/"+patchID+"/reject", map[string]string{"reason": reason})
+		c.printResult(data)
+		return nil
+	}
+	patch, err := c.sdk.RejectPatch(c.ctx(), patchID, reason)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(patch)
 	return nil
 }
 
@@ -2283,52 +2519,51 @@ func cmdRevPatchResubmit(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: patches resubmit <patch_id>")
 	}
-	data, err := c.post("/patches/"+id+"/resubmit", nil)
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/patches/"+id+"/resubmit", nil)
+		c.printResult(data)
+		return nil
+	}
+	patch, err := c.sdk.ResubmitPatch(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "patches upload <new_patch_id> <file>", "patches submit <new_patch_id>")
+	c.printAnyResult(patch, "patches upload <new_patch_id> <file>", "patches submit <new_patch_id>")
 	return nil
 }
 
 // --- Identity ---
 
 func cmdWhoami(c *client) error {
-	data, err := c.get("/me")
+	me, err := c.sdk.WhoAmI(c.ctx())
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printJSON(data)
+		c.printAnyResult(me)
 		return nil
 	}
-	var me map[string]any
-	json.Unmarshal(data, &me)
-
-	id := jsonStr(me, "access_token_id")
-	email := jsonStr(me, "email")
-	verified, _ := me["verified"].(bool)
-
-	if orgRaw, ok := me["org"].(map[string]any); ok {
-		fmt.Printf("Org:          %s\n", jsonStr(orgRaw, "name"))
+	if me.OrgName != "" {
+		fmt.Printf("Org:          %s\n", me.OrgName)
 	}
-	if adminRaw, ok := me["admin"].(map[string]any); ok {
-		fmt.Printf("Admin:        %s\n", jsonStr(adminRaw, "name"))
+	if me.AdminName != "" {
+		fmt.Printf("Admin:        %s\n", me.AdminName)
 	}
-	if id != "" {
-		fmt.Printf("Access Token: %s\n", id)
-		if email != "" {
-			status := "not verified"
-			if verified {
-				status = "verified"
-			}
-			fmt.Printf("Email:        %s (%s)\n", email, status)
-		} else {
-			fmt.Printf("Email:        (not set)\n")
+	fmt.Printf("Token Type:   %s\n", me.TokenType)
+	if me.TokenPrefix != "" {
+		fmt.Printf("Token Prefix: %s\n", me.TokenPrefix)
+	}
+	if me.Email != "" {
+		status := "not verified"
+		if me.EmailVerified {
+			status = "verified"
 		}
-		if !verified {
-			fmt.Printf("\nTo verify (optional): anandfactory verify <your-email>\n")
-		}
+		fmt.Printf("Email:        %s (%s)\n", me.Email, status)
+	} else {
+		fmt.Printf("Email:        (not set)\n")
+	}
+	if !me.EmailVerified {
+		fmt.Printf("\nTo verify (optional): anandfactory verify <your-email>\n")
 	}
 	return nil
 }
@@ -2387,11 +2622,11 @@ func cmdPatchList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: patches list <program_id>")
 	}
-	data, err := c.get("/programs/" + progID + "/patches")
+	sets, err := c.sdk.ListProgramPatchSets(c.ctx(), progID)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(sets)
 	return nil
 }
 
@@ -2489,11 +2724,16 @@ func cmdStationUploadBuild(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: stations upload-build <station_id> <target> <binary_path>")
 	}
-	data, err := c.uploadBuild("/stations/"+id+"/builds", filePath, target)
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/stations/"+id+"/builds", map[string]string{"target": target, "file": filePath})
+		c.printResult(data)
+		return nil
+	}
+	result, err := c.sdk.UploadBuild(c.ctx(), id, filePath, target)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printResult([]byte(result))
 	return nil
 }
 
@@ -2508,19 +2748,26 @@ func cmdStationUploadRun(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: stations upload-run <station_id> <manifest_path> [results_path] [report_path]")
 	}
-	resultsPath := ""
-	if len(args) > 2 {
-		resultsPath = args[2]
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/stations/"+id+"/runs", map[string]string{"manifest": manifestPath})
+		c.printResult(data)
+		return nil
 	}
-	reportPath := ""
-	if len(args) > 3 {
-		reportPath = args[3]
+	var opts *anandfactory.UploadRunOptions
+	if len(args) > 2 || len(args) > 3 {
+		opts = &anandfactory.UploadRunOptions{}
+		if len(args) > 2 {
+			opts.ResultsPath = args[2]
+		}
+		if len(args) > 3 {
+			opts.ReportPath = args[3]
+		}
 	}
-	data, err := c.uploadRun("/stations/"+id+"/runs", manifestPath, resultsPath, reportPath)
+	run, err := c.sdk.UploadRun(c.ctx(), id, manifestPath, opts)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(run)
 	return nil
 }
 
@@ -2534,14 +2781,14 @@ The persistent_id should be the chip's unique identifier (e.g. FICR.INFO.DEVICEI
 Example:
   anandfactory stations provision abc123 01e88bce7987be9d --program f7dc... chip_uid=01e88bce7987be9d ficr_part=0x53`)
 	}
-	body := map[string]any{
-		"persistent_id": args[1],
+	params := anandfactory.ProvisionParams{
+		PersistentID: args[1],
 	}
 	if v := flagVal(os.Args, "--program"); v != "" {
-		body["program_id"] = v
+		params.ProgramID = v
 	}
 	if v := flagVal(os.Args, "--run"); v != "" {
-		body["run_id"] = v
+		params.RunID = v
 	}
 	hwIDs := map[string]string{}
 	for _, a := range args[2:] {
@@ -2553,13 +2800,18 @@ Example:
 		}
 	}
 	if len(hwIDs) > 0 {
-		body["hardware_ids"] = hwIDs
+		params.HardwareIDs = hwIDs
 	}
-	data, err := c.post("/stations/"+args[0]+"/provision", body)
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/stations/"+args[0]+"/provision", params)
+		c.printResult(data)
+		return nil
+	}
+	result, err := c.sdk.StationProvision(c.ctx(), args[0], params)
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
+	c.printAnyResult(result,
 		"anandfactory devices get <device_id>",
 		"anandfactory devices lookup serial=<serial>",
 	)
@@ -2571,11 +2823,11 @@ func cmdStationRuns(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: stations runs <station_id>")
 	}
-	data, err := c.get("/stations/" + id + "/runs")
+	runs, err := c.sdk.ListStationRuns(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
+	c.printAnyResult(runs,
 		"anandfactory runs get <station_id> <run_id>",
 	)
 	return nil
@@ -2584,32 +2836,28 @@ func cmdStationRuns(c *client, args []string) error {
 // --- Devices ---
 
 func cmdDeviceList(c *client, args []string) error {
-	path := "/devices"
-	if v := flagVal(os.Args, "--product"); v != "" {
-		path += "?product_id=" + v
-	} else if len(args) > 0 {
-		path += "?product_id=" + args[0]
+	productID := flagVal(os.Args, "--product")
+	if productID == "" && len(args) > 0 {
+		productID = args[0]
 	}
-	data, err := c.get(path)
+	devices, err := c.sdk.ListDevices(c.ctx(), productID)
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data)
+		c.printAnyResult(devices)
 		return nil
 	}
-	var items []map[string]any
-	json.Unmarshal(data, &items)
-	if len(items) == 0 {
+	if len(devices) == 0 {
 		fmt.Println("No devices found.")
 		return nil
 	}
 	var rows [][]string
-	for _, d := range items {
-		rows = append(rows, []string{truncID(jsonStr(d, "id")), jsonStr(d, "serial"), jsonStr(d, "status"), parseTime(jsonStr(d, "created_at"))})
+	for _, d := range devices {
+		rows = append(rows, []string{truncID(d.ID), d.Serial, d.Status, parseTime(d.CreatedAt.Format("2006-01-02T15:04:05Z"))})
 	}
 	c.printTable([]string{"ID", "SERIAL", "STATUS", "CREATED"}, rows)
-	fmt.Fprintf(os.Stderr, "\n%d device(s). Use --json for full detail.\n", len(items))
+	fmt.Fprintf(os.Stderr, "\n%d device(s). Use --json for full detail.\n", len(devices))
 	return nil
 }
 
@@ -2647,11 +2895,11 @@ func cmdDeviceGet(c *client, args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("usage: devices get <device_id>")
 	}
-	data, err := c.get("/devices/" + args[0])
+	device, err := c.sdk.GetDevice(c.ctx(), args[0])
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(device)
 	return nil
 }
 
@@ -2659,30 +2907,23 @@ func cmdDeviceLookup(c *client, args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("usage: devices lookup <persistent_id> <product_id> | devices lookup serial=<serial> | devices lookup code=<activation_code>")
 	}
+	var params anandfactory.DeviceLookupParams
 	if strings.HasPrefix(args[0], "serial=") {
-		data, err := c.get("/devices/lookup?serial=" + strings.TrimPrefix(args[0], "serial="))
-		if err != nil {
-			return err
+		params.Serial = strings.TrimPrefix(args[0], "serial=")
+	} else if strings.HasPrefix(args[0], "code=") {
+		params.ActivationCode = strings.TrimPrefix(args[0], "code=")
+	} else {
+		if len(args) < 2 {
+			return fmt.Errorf("usage: devices lookup <persistent_id> <product_id>")
 		}
-		c.printResult(data)
-		return nil
+		params.PersistentID = args[0]
+		params.ProductID = args[1]
 	}
-	if strings.HasPrefix(args[0], "code=") {
-		data, err := c.get("/devices/lookup?activation_code=" + strings.TrimPrefix(args[0], "code="))
-		if err != nil {
-			return err
-		}
-		c.printResult(data)
-		return nil
-	}
-	if len(args) < 2 {
-		return fmt.Errorf("usage: devices lookup <persistent_id> <product_id>")
-	}
-	data, err := c.get("/devices/lookup?persistent_id=" + args[0] + "&product_id=" + args[1])
+	device, err := c.sdk.LookupDevice(c.ctx(), params)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(device)
 	return nil
 }
 
@@ -2712,11 +2953,16 @@ func cmdDeviceActivate(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: devices activate <serial>")
 	}
-	data, err := c.post("/devices/activate", map[string]any{"serial": serial})
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/devices/activate", map[string]string{"serial": serial})
+		c.printResult(data)
+		return nil
+	}
+	device, err := c.sdk.ActivateDevice(c.ctx(), serial)
 	if err != nil {
 		return err
 	}
-	c.printResult(data)
+	c.printAnyResult(device)
 	return nil
 }
 
@@ -2725,11 +2971,11 @@ func cmdDeviceHardwareSchema(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: devices hardware-schema <product_id>")
 	}
-	data, err := c.get("/products/" + id + "/hardware-id-schema")
+	schema, err := c.sdk.GetHardwareIDSchema(c.ctx(), id)
 	if err != nil {
 		return err
 	}
-	c.printResult(data,
+	c.printAnyResult(schema,
 		"anandfactory devices templates",
 		"anandfactory devices templates --family nRF",
 	)
