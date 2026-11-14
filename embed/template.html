@@ -1,0 +1,1363 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AN &amp; Factory Test Report</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+<style>
+  :root {
+    color-scheme: light;
+    --red-fail: #E53935;
+    --green-pass: #43A047;
+    --badge-passed: #00C853;
+    --badge-failed: #FF1744;
+    --badge-done: #00C853;
+    --badge-error: #FF8C00;
+    --badge-skipped: #9E9E9E;
+    --badge-terminated: #1565C0;
+    --section-bg: #555555;
+    --section-icon: #7B1FA2;
+    --border-color: #999;
+    --label-color: #777;
+    --header-bg: #F5F5F5;
+    --row-alt: #FAFAFA;
+    --step-group-bg: #E8E8E8;
+    --font-main: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    font-family: var(--font-main);
+    font-size: 13px;
+    color: #333;
+    background: #fff;
+    line-height: 1.4;
+    padding: 0;
+  }
+
+  .report-container {
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 16px 20px;
+  }
+
+  /* ── Top bar ── */
+  .top-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    padding: 8px 0;
+  }
+
+  .logo-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .logo-left .company-logo {
+    font-size: 14px;
+    font-style: italic;
+    color: #888;
+    border: 1px dashed #ccc;
+    padding: 4px 12px;
+    border-radius: 4px;
+  }
+
+  .top-bar a, .station-data a {
+    -webkit-tap-highlight-color: transparent;
+  }
+  .top-bar a img {
+    display: block;
+  }
+
+  .logo-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .platform-logo {
+    font-size: 22px;
+    font-weight: 700;
+    color: #333;
+    letter-spacing: 1px;
+  }
+
+  .platform-logo .platform-icon {
+    display: inline-block;
+    width: 28px;
+    height: 20px;
+    position: relative;
+    vertical-align: middle;
+    margin-right: 2px;
+  }
+
+  .platform-logo .platform-icon svg {
+    width: 28px;
+    height: 20px;
+  }
+
+  /* ── Status Banner ── */
+  .status-banner {
+    padding: 8px 16px;
+    text-align: center;
+    font-size: 16px;
+    font-weight: 700;
+    color: #fff;
+    margin-bottom: 16px;
+    letter-spacing: 0.5px;
+  }
+
+  .status-banner.failed {
+    background: var(--red-fail);
+  }
+
+  .status-banner.passed {
+    background: var(--green-pass);
+  }
+
+  .status-banner.error {
+    background: var(--badge-error);
+  }
+
+  .status-banner.terminated {
+    background: var(--badge-terminated);
+  }
+
+  /* ── Toolbar (Format, zoom, menu) ── */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .toolbar label {
+    font-size: 12px;
+    color: #666;
+  }
+
+  .toolbar select {
+    font-size: 12px;
+    padding: 2px 6px;
+    border: 1px solid #ccc;
+    border-radius: 3px;
+    background: #fff;
+  }
+
+  .toolbar .btn-icon {
+    width: 26px;
+    height: 26px;
+    border: 1px solid #ccc;
+    border-radius: 50%;
+    background: #fff;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    color: #666;
+  }
+
+  .toolbar .btn-icon:hover {
+    background: #f0f0f0;
+  }
+
+  /* ── UUT Info Section ── */
+  .uut-info {
+    border: 1px solid var(--border-color);
+    margin-bottom: 16px;
+    padding: 12px 16px;
+  }
+
+  .uut-info-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+  }
+
+  .uut-info-col {
+    display: grid;
+    grid-template-columns: 160px 1fr;
+    gap: 2px 12px;
+  }
+
+  .uut-info-col .label {
+    font-weight: 400;
+    color: var(--label-color);
+    padding: 2px 0;
+    font-size: 12.5px;
+  }
+
+  .uut-info-col .value {
+    padding: 2px 0;
+    font-size: 12.5px;
+    color: #222;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    min-width: 0;
+  }
+
+  /* ── Collapsible Section ── */
+  .section {
+    margin-bottom: 12px;
+    border: 1px solid #ccc;
+  }
+
+  .section-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    background: var(--section-bg);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .section-header .icon-square {
+    display: none;
+  }
+
+  .section-header .toggle {
+    font-size: 10px;
+    margin-right: 2px;
+    transition: transform 0.15s;
+  }
+
+  .section-header.collapsed .toggle {
+    display: inline-block;
+    transform: rotate(-90deg);
+  }
+
+  .section-link {
+    margin-left: auto;
+    color: rgba(255,255,255,0.7);
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 4px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .section-link:hover {
+    color: #fff;
+  }
+
+  .section-body {
+    padding: 6px 12px 6px 28px;
+    background: #fff;
+  }
+
+  .section-body.hidden {
+    display: none;
+  }
+
+  .section-body .info-row {
+    display: grid;
+    grid-template-columns: 140px 1fr;
+    gap: 2px 8px;
+    padding: 1px 0;
+  }
+
+  .section-body .info-row .label {
+    font-weight: 600;
+    color: var(--label-color);
+    font-size: 12px;
+  }
+
+  .section-body .info-row .value {
+    font-size: 12px;
+    color: #333;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    min-width: 0;
+  }
+
+  /* ── Subunit Table ── */
+  .subunit-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    margin: 4px 0;
+  }
+
+  .subunit-table th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--label-color);
+    padding: 3px 8px;
+    border-bottom: 1px solid #ddd;
+    font-size: 11.5px;
+  }
+
+  .subunit-table td {
+    padding: 3px 8px;
+    border-bottom: 1px solid #eee;
+    font-size: 12px;
+  }
+
+  /* ── Sequence File ── */
+  .sequence-file {
+    margin-bottom: 16px;
+    padding: 8px 0;
+    font-size: 12.5px;
+  }
+
+  .sequence-file .seq-label {
+    font-weight: 700;
+    color: #333;
+    margin-bottom: 2px;
+  }
+
+  .sequence-file .seq-path {
+    color: #444;
+    word-break: break-all;
+  }
+
+  .sequence-file .seq-version {
+    color: #444;
+  }
+
+  /* ── Step Summary Bar ── */
+  .step-summary {
+    margin-bottom: 8px;
+    padding: 6px 8px;
+    font-size: 12.5px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    border-bottom: 1px solid #eee;
+  }
+
+  .step-summary .cause {
+    color: #CC0000;
+    font-weight: 600;
+  }
+
+  .step-summary .cause.passed-cause {
+    color: #2E7D32;
+  }
+
+  .step-summary .cause .check {
+    color: var(--green-pass);
+  }
+
+  .step-summary .stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 12px;
+  }
+
+  .step-summary .stat .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .step-summary .stat .dot.green { background: var(--badge-passed); }
+  .step-summary .stat .dot.red { background: var(--badge-failed); }
+  .step-summary .stat .dot.gray { background: var(--badge-skipped); }
+  .step-summary .stat .dot.orange { background: var(--badge-error); }
+  .step-summary .stat .dot.blue { background: var(--badge-terminated); }
+
+  /* ── Test Steps Tree ── */
+  .steps-container {
+    border: 1px solid #ccc;
+    background: #fff;
+  }
+
+  .step-group-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    background: var(--step-group-bg);
+    border-bottom: 1px solid #ccc;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .step-group-header .icon-square {
+    width: 12px;
+    height: 12px;
+    background: var(--section-icon);
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  .step-group-header .toggle {
+    font-size: 10px;
+    color: #666;
+    transition: transform 0.15s;
+  }
+
+  .step-group-header.collapsed .toggle {
+    display: inline-block;
+    transform: rotate(-90deg);
+  }
+
+  .step-group-body.hidden {
+    display: none;
+  }
+
+  .step-subgroup-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px 3px 20px;
+    background: #F0F0F0;
+    border-bottom: 1px solid #ddd;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+    color: #444;
+  }
+
+  .step-subgroup-header .toggle {
+    font-size: 9px;
+    color: #888;
+    transition: transform 0.15s;
+  }
+
+  .step-subgroup-header.collapsed .toggle {
+    display: inline-block;
+    transform: rotate(-90deg);
+  }
+
+  .step-subgroup-body.hidden {
+    display: none;
+  }
+
+  .step-subgroup-header .subgroup-badge {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 400;
+  }
+
+  .step-subgroup-header.top-level {
+    padding-left: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    background: #E8E8E8;
+    color: #333;
+  }
+
+  .step-subgroup-header.top-level .icon-square {
+    width: 12px;
+    height: 12px;
+    background: var(--section-icon);
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  .step-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 3px 8px 3px 0;
+    border-bottom: 1px solid #eee;
+    min-height: 24px;
+    position: relative;
+  }
+
+  .step-row:hover {
+    background: #F8F8F8;
+  }
+
+  .step-row .step-left {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .step-row .step-indent {
+    flex-shrink: 0;
+  }
+
+  .step-row .step-icon {
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 9px;
+    border-radius: 2px;
+    color: #fff;
+    font-weight: 700;
+  }
+
+  .step-icon.seq { background: #7B1FA2; }
+  .step-icon.num { background: #1976D2; }
+  .step-icon.str { background: #1976D2; }
+  .step-icon.pass { background: #388E3C; }
+  .step-icon.act { background: #F57C00; }
+  .step-icon.wait { background: #FF8F00; font-size: 8px; }
+  .step-icon.media { background: #00897B; font-size: 8px; }
+  .step-icon.misc { background: #78909C; }
+
+  .step-row .step-name {
+    font-size: 12.5px;
+    color: #333;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .step-row .step-name .step-time {
+    color: #888;
+    font-size: 11.5px;
+  }
+
+  .badge {
+    display: inline-block;
+    padding: 1px 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #fff;
+    border-radius: 0;
+    text-align: center;
+    min-width: 56px;
+    flex-shrink: 0;
+    letter-spacing: 0.2px;
+  }
+
+  .badge.passed { background: var(--badge-passed); }
+  .badge.failed { background: var(--badge-failed); }
+  .badge.done { background: var(--badge-done); }
+  .badge.error { background: var(--badge-error); }
+  .badge.skipped { background: var(--badge-skipped); }
+  .badge.terminated { background: var(--badge-terminated); }
+
+  .step-value {
+    padding: 1px 8px 1px 0;
+    font-size: 12px;
+    border-bottom: 1px solid #eee;
+    display: flex;
+    align-items: center;
+  }
+
+  .step-value .val-label {
+    font-weight: 600;
+    color: var(--label-color);
+    margin-right: 8px;
+    min-width: 50px;
+  }
+
+  .step-value .val-text {
+    color: #333;
+  }
+
+  .step-misc {
+    padding: 1px 8px;
+    font-size: 11.5px;
+    color: #666;
+    border-bottom: 1px solid #eee;
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .meas-table {
+    width: calc(100% - 8px);
+    border-collapse: collapse;
+    font-size: 12px;
+    margin: 2px 0 2px 0;
+    border: 1px solid #ccc;
+  }
+
+  .meas-table th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--label-color);
+    padding: 3px 10px;
+    background: #f5f5f5;
+    border-bottom: 1px solid #ccc;
+    font-size: 11.5px;
+  }
+
+  .meas-table td {
+    padding: 3px 10px;
+    border-bottom: 1px solid #eee;
+    font-size: 12px;
+  }
+
+  .meas-table .cell-status {
+    text-align: center;
+  }
+
+  .meas-table .status-pill {
+    display: inline-block;
+    padding: 1px 8px;
+    background: var(--badge-passed);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: 0;
+    min-width: 48px;
+    text-align: center;
+  }
+
+  .meas-table .status-pill.fail {
+    background: var(--badge-failed);
+  }
+
+  .comp-type {
+    color: #666;
+    font-size: 11.5px;
+  }
+
+  .step-datetime {
+    padding: 1px 8px;
+    font-size: 11px;
+    color: #999;
+    border-bottom: 1px solid #eee;
+  }
+
+  /* ── Responsive ── */
+  @media (max-width: 768px) {
+    .report-container { padding: 8px 10px; }
+    .top-bar { flex-direction: column; align-items: flex-start; gap: 4px; }
+    .logo-right { align-self: flex-end; }
+    .status-banner { font-size: 14px; padding: 6px 10px; }
+    .uut-info { padding: 8px 10px; }
+    .uut-info-grid { grid-template-columns: 1fr; }
+    .uut-info-col { grid-template-columns: 110px 1fr; gap: 1px 8px; }
+    .uut-info-col .label, .uut-info-col .value { font-size: 12px; }
+    .toolbar { flex-wrap: wrap; justify-content: center; gap: 6px; }
+    .section-body { padding: 6px 8px 6px 16px; }
+    .section-body .info-row { grid-template-columns: 110px 1fr; }
+    .step-summary { flex-direction: column; gap: 4px; font-size: 11.5px; }
+    .step-summary .cause { font-size: 12px; }
+    .step-summary > span[style] { margin-left: 0 !important; }
+    .step-group-header { font-size: 12px; padding: 4px 6px; }
+    .step-subgroup-header { font-size: 11px; padding: 3px 6px 3px 16px; }
+    .step-row { padding: 3px 4px 3px 0; }
+    .step-row .step-indent { width: auto !important; }
+    .step-row .step-name { font-size: 11.5px; white-space: normal; word-break: break-word; }
+    .step-row .step-name .step-time { display: block; font-size: 10.5px; }
+    .badge { font-size: 10px; padding: 1px 5px; min-width: 40px; }
+    .meas-table { font-size: 11px; min-width: 420px; }
+    .meas-table th, .meas-table td { padding: 2px 6px; font-size: 10.5px; }
+    .step-value { padding-left: 32px !important; font-size: 11px; }
+    .step-misc { padding-left: 32px !important; font-size: 11px; }
+    .sequence-file { font-size: 11.5px; }
+    .subunit-table { min-width: 360px; }
+  }
+
+  @media (max-width: 480px) {
+    .uut-info-col { grid-template-columns: 100px 1fr; }
+    .uut-info-col .label, .uut-info-col .value { font-size: 11.5px; }
+    .section-header { font-size: 12px; }
+    .step-row .step-icon { width: 14px; height: 14px; font-size: 8px; }
+  }
+
+  @media print {
+    body { font-size: 11px; }
+    .toolbar { display: none; }
+    .step-row:hover { background: none; }
+    .report-container { max-width: 100%; padding: 0; }
+  }
+
+  /* Embedded attachment */
+  .attachment {
+    margin: 4px 0;
+    border: 1px solid #ddd;
+    background: #fafafa;
+    padding: 8px;
+  }
+  .attachment img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 4px 0;
+  }
+  .attachment .att-label {
+    font-size: 11px;
+    color: #888;
+    margin-bottom: 4px;
+  }
+  .attachment audio {
+    width: 100%;
+    height: 32px;
+    margin: 4px 0;
+  }
+
+  /* Menu popup */
+  .menu-popup {
+    position: absolute;
+    right: 20px;
+    top: 0;
+    background: #fff;
+    border: 1px solid #ccc;
+    box-shadow: 2px 2px 8px rgba(0,0,0,0.15);
+    z-index: 100;
+    min-width: 180px;
+    font-size: 12.5px;
+    display: none;
+  }
+  .menu-popup.visible { display: block; }
+  .menu-popup .menu-item {
+    padding: 6px 14px;
+    cursor: pointer;
+    color: #333;
+    display: block;
+    border-bottom: 1px solid #eee;
+  }
+  .menu-popup .menu-item:hover { background: #f0f0f0; }
+  .menu-popup .menu-item:last-child { border-bottom: none; }
+
+  p { margin-bottom: 12px; }
+  ul, ol { margin: 8px 0 12px 24px; }
+  li { margin-bottom: 6px; }
+</style>
+</head>
+<body>
+
+<div id="report-root"></div>
+
+<script>
+var STEP_ICONS = {
+  SequenceCall: { css: 'seq', content: '&#9654;' },
+  ET_NLT:       { css: 'num', content: '123' },
+  ET_MNLT:      { css: 'num', content: '123' },
+  ET_PFT:       { css: 'pass', content: '&#10003;' },
+  ET_MPFT:      { css: 'pass', content: '&#10003;' },
+  ET_SVT:       { css: 'num', content: 'Aa' },
+  ET_MSVT:      { css: 'num', content: 'Aa' },
+  ET_MEVT:      { css: 'media', content: '&#9654;&#9724;' },
+  Action:       { css: 'act', content: '&#9881;' },
+  Wait:         { css: 'wait', content: '&#9201;' },
+  Misc:         { css: 'misc', content: '&#8505;' }
+};
+
+var COMP = {
+  EQ: 'EQ (==)', GE: 'GE (>=)', LE: 'LE (<=)',
+  GELE: 'GELE (>= AND <=)', GTLT: 'GTLT (> AND <)',
+  LOG: 'LOG (log only)',
+  CASESENSIT: 'Case Sensitive', CASEINSENSIT: 'Case Insensitive'
+};
+
+function esc(s) {
+  if (s == null) return '';
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function statusCls(s) { return (s || '').toLowerCase().replace(/\s+/g, ''); }
+
+function badge(s) { return '<span class="badge ' + statusCls(s) + '">' + esc(s) + '</span>'; }
+
+function pill(s) {
+  return '<span class="status-pill' + (s === 'Failed' ? ' fail' : '') + '">' + esc(s) + '</span>';
+}
+
+function stepIcon(type) {
+  var i = STEP_ICONS[type] || STEP_ICONS.Misc;
+  return '<span class="step-icon ' + i.css + '">' + i.content + '</span>';
+}
+
+function countStatuses(steps) {
+  var c = { Passed: 0, Failed: 0, Done: 0, Error: 0, Skipped: 0, Terminated: 0 };
+  function walk(list) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].children && list[i].children.length > 0) {
+        walk(list[i].children);
+      } else {
+        if (c.hasOwnProperty(list[i].status)) c[list[i].status]++;
+      }
+    }
+  }
+  walk(steps);
+  return c;
+}
+
+function findFailCauses(steps) {
+  var causes = [];
+  for (var i = 0; i < steps.length; i++) {
+    if (steps[i].status === 'Failed') causes.push(steps[i].name);
+    else if (steps[i].children) {
+      var nested = findFailCauses(steps[i].children);
+      for (var j = 0; j < nested.length; j++) causes.push(nested[j]);
+    }
+  }
+  return causes;
+}
+
+function renderTopBar(data) {
+  var links = data.links || {};
+  var logo = data.companyLogo
+    ? '<img src="' + data.companyLogo + '" alt="Company Logo" style="height:28px;">'
+    : '<span class="company-logo">Your Company Logo</span>';
+  if (links.org) logo = '<a href="' + esc(links.org) + '" target="_blank" style="text-decoration:none;border:none;outline:none;display:inline-block;">' + logo + '</a>';
+  var defaultPlatform = '<svg viewBox="0 0 673 125" fill="none" xmlns="http://www.w3.org/2000/svg" style="height:28px;width:auto;">' +
+    '<path d="M40.2256 83.7466H20.4952L17.7803 93H0.0764746L21.1452 36.9441H40.0345L61.1032 93H42.9787L40.2256 83.7466ZM36.5931 71.6254L30.3987 51.4743L24.2425 71.6254H36.5931ZM66.8006 36.9441H82.9749L104.082 67.9546V36.9441H120.409V93H104.082L83.0897 62.219V93H66.8006V36.9441ZM204.964 36.9441H247.79V48.9889H222.362V58.7776H244.081V70.0959H222.362V93H204.964V36.9441ZM284.268 83.7466H264.538L261.823 93H244.119L265.188 36.9441H284.077L305.146 93H287.021L284.268 83.7466ZM280.636 71.6254L274.441 51.4743L268.285 71.6254H280.636ZM346.671 70.0959L361.852 74.6843C360.832 78.9414 359.226 82.4975 357.034 85.3525C354.841 88.2076 352.114 90.3616 348.851 91.8146C345.613 93.2677 341.484 93.9942 336.462 93.9942C330.37 93.9942 325.386 93.1147 321.511 91.3558C317.662 89.5714 314.335 86.4487 311.531 81.9877C308.727 77.5266 307.325 71.8165 307.325 64.8573C307.325 55.5784 309.785 48.4535 314.705 43.4827C319.65 38.4864 326.635 35.9882 335.659 35.9882C342.72 35.9882 348.265 37.4157 352.292 40.2708C356.345 43.1258 359.353 47.5104 361.316 53.4244L346.021 56.8275C345.486 55.1196 344.925 53.8705 344.339 53.0803C343.37 51.7547 342.185 50.735 340.783 50.0213C339.381 49.3075 337.813 48.9506 336.08 48.9506C332.154 48.9506 329.146 50.5311 327.056 53.6921C325.475 56.0373 324.685 59.7208 324.685 64.7426C324.685 70.9626 325.628 75.2324 327.514 77.5521C329.401 79.8464 332.052 80.9935 335.468 80.9935C338.782 80.9935 341.28 80.063 342.962 78.2022C344.67 76.3413 345.907 73.6392 346.671 70.0959ZM366.364 36.9441H419.016V50.786H401.351V93H384.029V50.786H366.364V36.9441ZM422.037 65.0103C422.037 55.8588 424.586 48.7339 429.685 43.6356C434.783 38.5373 441.882 35.9882 450.983 35.9882C460.313 35.9882 467.501 38.4991 472.549 43.5209C477.596 48.5173 480.12 55.5274 480.12 64.5514C480.12 71.1028 479.011 76.4815 476.793 80.6876C474.601 84.8682 471.414 88.1311 467.234 90.4763C463.078 92.7961 457.891 93.9559 451.671 93.9559C445.349 93.9559 440.111 92.949 435.955 90.9352C431.826 88.9214 428.474 85.7349 425.899 81.3759C423.324 77.0168 422.037 71.5616 422.037 65.0103ZM439.359 65.0868C439.359 70.7459 440.404 74.8118 442.494 77.2845C444.61 79.7571 447.478 80.9935 451.097 80.9935C454.819 80.9935 457.7 79.7826 459.739 77.3609C461.778 74.9392 462.798 70.5929 462.798 64.322C462.798 59.0453 461.727 55.1961 459.586 52.7744C457.47 50.3272 454.59 49.1036 450.944 49.1036C447.452 49.1036 444.648 50.3399 442.532 52.8126C440.416 55.2853 439.359 59.3767 439.359 65.0868ZM489.679 93V36.9441H518.548C523.901 36.9441 527.993 37.403 530.822 38.3207C533.652 39.2383 535.933 40.9463 537.667 43.4445C539.4 45.9171 540.267 48.9379 540.267 52.5067C540.267 55.6167 539.604 58.306 538.279 60.5748C536.953 62.818 535.13 64.6407 532.811 66.0427C531.332 66.9349 529.305 67.6742 526.731 68.2605C528.796 68.9487 530.3 69.637 531.243 70.3253C531.88 70.7841 532.798 71.7655 533.996 73.2696C535.22 74.7736 536.035 75.9334 536.443 76.7491L544.817 93H525.24L515.986 75.8697C514.814 73.6519 513.768 72.2117 512.851 71.5489C511.602 70.6822 510.187 70.2488 508.606 70.2488H507.077V93H489.679ZM507.077 59.6571H514.38C515.17 59.6571 516.7 59.4022 518.969 58.8923C520.116 58.6629 521.046 58.0766 521.76 57.1334C522.499 56.1902 522.869 55.1068 522.869 53.8832C522.869 52.0733 522.295 50.6841 521.148 49.7154C520.001 48.7467 517.847 48.2624 514.686 48.2624H507.077V59.6571ZM541.376 36.9441H560.609L571.927 55.8716L583.246 36.9441H602.364L580.569 69.5223V93H563.209V69.5223L541.376 36.9441Z" fill="black"/>' +
+    '<path d="M131.769 84.1719C132.003 83.8854 132.186 83.4818 132.316 82.9609C132.446 82.4141 132.537 81.776 132.589 81.0469C132.667 80.3177 132.707 79.5234 132.707 78.6641C132.733 77.8047 132.746 76.9193 132.746 76.0078C132.746 75.3047 132.72 74.5495 132.667 73.7422C132.641 72.9349 132.576 72.1667 132.472 71.4375C132.394 70.6823 132.29 70.0052 132.16 69.4062C132.055 68.8073 131.925 68.3646 131.769 68.0781C132.264 68.0781 132.915 67.9609 133.722 67.7266C134.529 67.4661 135.35 67.1016 136.183 66.6328C137.042 66.138 137.837 65.5521 138.566 64.875C139.321 64.1719 139.881 63.3646 140.246 62.4531C139.829 61.9062 139.386 61.4245 138.917 61.0078C138.449 60.5651 137.993 60.1745 137.55 59.8359C137.108 59.4974 136.678 59.2109 136.261 58.9766C135.871 58.7161 135.519 58.4948 135.207 58.3125C135.363 57.9479 135.506 57.4792 135.636 56.9062C135.766 56.3073 135.871 55.6432 135.949 54.9141C136.053 54.1589 136.131 53.3776 136.183 52.5703C136.235 51.737 136.261 50.9036 136.261 50.0703C136.261 48.5859 136.183 47.2188 136.027 45.9688C135.897 44.6927 135.688 43.7682 135.402 43.1953C135.532 43.2214 135.61 43.2344 135.636 43.2344C135.662 43.2344 135.74 43.2344 135.871 43.2344C136.574 43.2344 137.459 43.0391 138.527 42.6484C139.621 42.2318 140.688 41.7109 141.73 41.0859C142.798 40.4609 143.748 39.7708 144.582 39.0156C145.441 38.2344 145.988 37.4792 146.222 36.75C146.535 36.9583 146.99 37.1536 147.589 37.3359C148.214 37.4922 148.93 37.6354 149.738 37.7656C150.545 37.8698 151.417 37.9609 152.355 38.0391C153.319 38.0911 154.295 38.1172 155.285 38.1172C156.144 38.1172 156.964 38.0911 157.746 38.0391C158.553 37.9609 159.282 37.8698 159.933 37.7656C160.61 37.6354 161.196 37.4922 161.691 37.3359C162.186 37.1536 162.55 36.9583 162.785 36.75C163.045 37.4792 163.657 38.2344 164.621 39.0156C165.61 39.7969 166.704 40.513 167.902 41.1641C169.126 41.8151 170.35 42.349 171.574 42.7656C172.824 43.1823 173.852 43.3906 174.66 43.3906C174.738 43.3906 174.816 43.3906 174.894 43.3906C174.998 43.3906 175.089 43.3776 175.167 43.3516C174.881 43.9245 174.66 44.849 174.503 46.125C174.373 47.375 174.308 48.7422 174.308 50.2266C174.308 51.0599 174.334 51.8932 174.386 52.7266C174.438 53.5339 174.503 54.3151 174.582 55.0703C174.686 55.7995 174.803 56.4635 174.933 57.0625C175.063 57.6354 175.207 58.1042 175.363 58.4688C174.764 58.7031 174.061 59.0547 173.253 59.5234C172.446 59.9922 171.613 60.5521 170.753 61.2031C169.92 61.8281 169.1 62.5443 168.292 63.3516C167.485 64.1589 166.782 65.0182 166.183 65.9297C166.938 66.7109 167.733 67.4922 168.566 68.2734C169.425 69.0547 170.272 69.7839 171.105 70.4609C172.173 69.6536 173.149 68.7292 174.035 67.6875C174.92 66.6198 175.675 65.5 176.3 64.3281C176.951 63.1562 177.446 61.9453 177.785 60.6953C178.149 59.4453 178.332 58.2344 178.332 57.0625C178.332 56.1771 178.24 55.3828 178.058 54.6797C178.162 54.8099 178.436 54.9401 178.878 55.0703C179.321 55.2005 179.894 55.3307 180.597 55.4609C181.3 55.5651 182.095 55.6562 182.98 55.7344C183.865 55.8125 184.79 55.8516 185.753 55.8516C186.457 55.8516 187.212 55.8385 188.019 55.8125C188.852 55.7865 189.673 55.7344 190.48 55.6562C191.287 55.5781 192.055 55.487 192.785 55.3828C193.514 55.2786 194.139 55.1484 194.66 54.9922C194.503 55.2786 194.36 55.6693 194.23 56.1641C194.126 56.6589 194.022 57.1927 193.917 57.7656C193.839 58.3125 193.774 58.8854 193.722 59.4844C193.696 60.0833 193.683 60.6302 193.683 61.125C193.683 61.9583 193.696 62.6875 193.722 63.3125C193.774 63.9375 193.839 64.5104 193.917 65.0312C193.996 65.5521 194.074 66.0339 194.152 66.4766C194.23 66.9193 194.308 67.362 194.386 67.8047C193.631 67.6224 192.785 67.4792 191.847 67.375C190.936 67.2448 190.167 67.1797 189.542 67.1797C188.397 67.1797 187.264 67.4271 186.144 67.9219C185.024 68.3906 183.944 69.0156 182.902 69.7969C181.86 70.5781 180.884 71.4635 179.972 72.4531C179.087 73.4427 178.279 74.4453 177.55 75.4609C178.097 76.2161 178.735 76.9583 179.464 77.6875C180.194 78.4167 181.001 79.0807 181.886 79.6797C182.798 80.2786 183.774 80.7604 184.816 81.125C185.884 81.4896 187.029 81.6719 188.253 81.6719C188.957 81.6719 189.569 81.6589 190.089 81.6328C190.636 81.6068 191.131 81.5677 191.574 81.5156C192.042 81.4635 192.472 81.3854 192.863 81.2812C193.253 81.1771 193.657 81.0469 194.074 80.8906C193.891 81.8802 193.748 82.8958 193.644 83.9375C193.54 84.9792 193.488 86.0859 193.488 87.2578C193.488 88.4297 193.553 89.5234 193.683 90.5391C193.813 91.5547 193.944 92.375 194.074 93C193.553 92.8177 192.824 92.6615 191.886 92.5312C190.975 92.401 189.985 92.2969 188.917 92.2188C187.876 92.1406 186.834 92.0885 185.792 92.0625C184.777 92.0365 183.917 92.0234 183.214 92.0234C182.042 92.0234 180.897 92.0495 179.777 92.1016C178.683 92.1276 177.694 92.1797 176.808 92.2578C175.923 92.3359 175.167 92.4401 174.542 92.5703C173.944 92.7005 173.553 92.8438 173.371 93C173.345 92.3229 173.188 91.6719 172.902 91.0469C172.641 90.4219 172.29 89.8229 171.847 89.25C171.43 88.6771 170.949 88.1432 170.402 87.6484C169.881 87.1276 169.334 86.6458 168.761 86.2031C167.772 87.0885 166.782 88.1432 165.792 89.3672C164.803 90.5911 163.996 91.8021 163.371 93C162.459 92.5573 161.287 92.2839 159.855 92.1797C158.423 92.0755 156.73 92.0234 154.777 92.0234C152.563 92.0234 150.584 92.0885 148.839 92.2188C147.095 92.349 145.636 92.6094 144.464 93C143.787 92.0104 142.876 90.9948 141.73 89.9531C140.61 88.9115 139.425 87.9609 138.175 87.1016C136.951 86.2422 135.753 85.5391 134.582 84.9922C133.41 84.4453 132.472 84.1719 131.769 84.1719ZM157.941 59.7578C158.358 59.4714 158.787 59.0156 159.23 58.3906C159.673 57.7396 160.076 57.0365 160.441 56.2812C160.832 55.5 161.144 54.7188 161.378 53.9375C161.613 53.1562 161.73 52.4661 161.73 51.8672C161.73 49.6276 161.183 47.9609 160.089 46.8672C159.022 45.7734 157.641 45.2266 155.949 45.2266C154.386 45.2266 153.149 45.7083 152.238 46.6719C151.352 47.6094 150.91 48.8984 150.91 50.5391C150.91 51.5026 151.144 52.4661 151.613 53.4297C152.108 54.3672 152.707 55.2526 153.41 56.0859C154.113 56.8932 154.868 57.6224 155.675 58.2734C156.509 58.9245 157.264 59.4193 157.941 59.7578ZM146.808 76.8672C146.808 78.1172 146.977 79.1979 147.316 80.1094C147.654 81.0208 148.123 81.7891 148.722 82.4141C149.347 83.013 150.063 83.4557 150.871 83.7422C151.704 84.0286 152.589 84.1719 153.527 84.1719C154.516 84.1719 155.402 84.0156 156.183 83.7031C156.99 83.3906 157.694 83 158.292 82.5312C158.891 82.0625 159.412 81.5677 159.855 81.0469C160.298 80.5 160.675 79.9922 160.988 79.5234C160.91 79.3151 160.61 78.9505 160.089 78.4297C159.595 77.9089 158.97 77.3229 158.214 76.6719C157.459 75.9948 156.626 75.2917 155.714 74.5625C154.829 73.8073 153.97 73.1172 153.136 72.4922C152.303 71.8672 151.548 71.3464 150.871 70.9297C150.194 70.487 149.686 70.2266 149.347 70.1484C148.514 71.0078 147.876 72.0365 147.433 73.2344C147.016 74.4062 146.808 75.6172 146.808 76.8672Z" fill="#CC0000"/>' +
+    '</svg>';
+  var platformLogo = data.platformLogo
+    ? '<img src="' + data.platformLogo + '" alt="Platform" style="height:28px;">'
+    : defaultPlatform;
+  if (links.platform) platformLogo = '<a href="' + esc(links.platform) + '" target="_blank" style="text-decoration:none;border:none;outline:none;display:inline-block;">' + platformLogo + '</a>';
+  return '<div class="top-bar">' +
+    '<div class="logo-left">' + logo + '</div>' +
+    '<div class="logo-right">' + platformLogo + '</div></div>';
+}
+
+function renderBanner(result) {
+  return '<div class="status-banner ' + statusCls(result) + '">Test status: ' + esc(result) + '</div>';
+}
+
+var _currentZoom = 100;
+var _currentFormat = 'decimal';
+var _reportData = null;
+
+function renderToolbar() {
+  return '<div class="toolbar" style="position:relative;">' +
+    '<label>Format:</label>' +
+    '<select id="af-format" onchange="changeFormat(this.value)">' +
+    '<option value="decimal">Decimal</option><option value="hex">Hexadecimal</option><option value="binary">Binary</option></select>' +
+    '<button class="btn-icon" title="Zoom in" onclick="zoomIn()">+</button>' +
+    '<button class="btn-icon" title="Zoom out" onclick="zoomOut()">&minus;</button>' +
+    '<button class="btn-icon" title="Menu" onclick="toggleMenu(event)">&#9776;</button>' +
+    '<div id="af-menu" class="menu-popup">' +
+    '<span class="menu-item" onclick="expandAll()">&#9660; Expand all</span>' +
+    '<span class="menu-item" onclick="collapseAll()">&#9654; Collapse all</span>' +
+    '<span class="menu-item" onclick="printReport()">&#128424; Print</span>' +
+    '<span class="menu-item" onclick="exportJSON()">&#128190; Export JSON</span>' +
+    '</div></div>';
+}
+
+function zoomIn() {
+  _currentZoom = Math.min(_currentZoom + 10, 200);
+  document.querySelector('.report-container').style.zoom = (_currentZoom / 100);
+}
+
+function zoomOut() {
+  _currentZoom = Math.max(_currentZoom - 10, 50);
+  document.querySelector('.report-container').style.zoom = (_currentZoom / 100);
+}
+
+function changeFormat(fmt) {
+  _currentFormat = fmt;
+  var cells = document.querySelectorAll('.meas-table td[data-numval]');
+  for (var i = 0; i < cells.length; i++) {
+    var v = parseFloat(cells[i].getAttribute('data-numval'));
+    if (isNaN(v)) continue;
+    if (fmt === 'hex') {
+      cells[i].textContent = '0x' + (v >= 0 ? Math.round(v) : v).toString(16).toUpperCase();
+    } else if (fmt === 'binary') {
+      cells[i].textContent = '0b' + (Math.round(Math.abs(v)) >>> 0).toString(2);
+    } else {
+      cells[i].textContent = cells[i].getAttribute('data-numval');
+    }
+  }
+}
+
+function toggleMenu(e) {
+  e.stopPropagation();
+  var m = document.getElementById('af-menu');
+  m.classList.toggle('visible');
+  var close = function() { m.classList.remove('visible'); document.removeEventListener('click', close); };
+  if (m.classList.contains('visible')) setTimeout(function(){ document.addEventListener('click', close); }, 0);
+}
+
+function expandAll() {
+  var els = document.querySelectorAll('.section-header.collapsed, .step-group-header.collapsed, .step-subgroup-header.collapsed');
+  for (var i = 0; i < els.length; i++) {
+    els[i].classList.remove('collapsed');
+    var body = els[i].nextElementSibling;
+    if (body) body.classList.remove('hidden');
+  }
+  document.getElementById('af-menu').classList.remove('visible');
+}
+
+function collapseAll() {
+  var headers = document.querySelectorAll('.section-header:not(.collapsed), .step-group-header:not(.collapsed), .step-subgroup-header:not(.collapsed)');
+  for (var i = 0; i < headers.length; i++) {
+    headers[i].classList.add('collapsed');
+    var body = headers[i].nextElementSibling;
+    if (body) body.classList.add('hidden');
+  }
+  document.getElementById('af-menu').classList.remove('visible');
+}
+
+function printReport() {
+  document.getElementById('af-menu').classList.remove('visible');
+  window.print();
+}
+
+function exportJSON() {
+  document.getElementById('af-menu').classList.remove('visible');
+  if (!_reportData) return;
+  var stripped = JSON.parse(JSON.stringify(_reportData));
+  (function removeB64(obj) {
+    if (!obj) return;
+    if (Array.isArray(obj)) { obj.forEach(removeB64); return; }
+    if (typeof obj === 'object') {
+      if (obj.dataUri && typeof obj.dataUri === 'string' && obj.dataUri.length > 200)
+        obj.dataUri = obj.dataUri.substring(0, 60) + '...[truncated]';
+      for (var k in obj) removeB64(obj[k]);
+    }
+  })(stripped);
+  var blob = new Blob([JSON.stringify(stripped, null, 2)], {type: 'application/json'});
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'af-report-' + (stripped.header && stripped.header.serialNumber || 'export') + '.json';
+  a.click();
+}
+
+function renderUUTInfo(h) {
+  var left = [
+    ['Serial number', h.serialNumber], ['Part number', h.partNumber],
+    ['Revision', h.revision], ['Product name', h.productName],
+    ['Start Date/Time', h.startDateTime], ['UTC Start Date/Time', h.utcStartDateTime]
+  ];
+  var right = [
+    ['Operator', h.operator], ['Execution Time', h.executionTime],
+    ['Test operation', h.testOperation], ['ERROR code', h.errorCode]
+  ];
+  function col(pairs) {
+    return pairs.map(function(p) {
+      return '<span class="label">' + esc(p[0]) + ':</span><span class="value">' + esc(p[1] || '') + '</span>';
+    }).join('');
+  }
+  return '<div class="uut-info"><div class="uut-info-grid">' +
+    '<div class="uut-info-col">' + col(left) + '</div>' +
+    '<div class="uut-info-col">' + col(right) + '</div></div></div>';
+}
+
+function renderSection(title, body, open, extra) {
+  var collapsed = open === false;
+  return '<div class="section">' +
+    '<div class="section-header' + (collapsed ? ' collapsed' : '') + '" onclick="toggleSection(this)">' +
+    '<span class="toggle">&#9660;</span>' +
+    '<span class="icon-square"></span> ' + esc(title) +
+    (extra || '') +
+    '</div><div class="section-body' + (collapsed ? ' hidden' : '') + '">' + body + '</div></div>';
+}
+
+function renderStationData(sd, links) {
+  if (!sd) return '';
+  var rows = '';
+  for (var k in sd) {
+    rows += '<div class="info-row"><span class="label">' + esc(k) + ':</span><span class="value">' + esc(sd[k]) + '</span></div>';
+  }
+  var linkIcon = '';
+  if (links && links.station) {
+    linkIcon = '<a href="' + esc(links.station) + '" target="_blank" class="section-link" title="Open station on platform" onclick="event.stopPropagation()">' +
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>';
+  }
+  return renderSection('Station Data', rows, undefined, linkIcon);
+}
+
+function renderSubunits(subs) {
+  if (!subs || !subs.length) return '';
+  var h = '<div class="table-wrap"><table class="subunit-table"><thead><tr>' +
+    '<th>Subunit type</th><th>Part number</th><th>Serial number</th><th>Revision</th></tr></thead><tbody>';
+  for (var i = 0; i < subs.length; i++) {
+    h += '<tr><td>' + esc(subs[i].type) + '</td><td>' + esc(subs[i].partNumber) + '</td>' +
+      '<td>' + esc(subs[i].serialNumber) + '</td><td>' + esc(subs[i].revision) + '</td></tr>';
+  }
+  h += '</tbody></table></div>';
+  return renderSection('Subunit(s) Info (' + subs.length + ')', h);
+}
+
+function renderMiscInfo(misc) {
+  if (!misc) return '';
+  var rows = '';
+  for (var k in misc) {
+    if (k.charAt(0) === '_') continue;
+    rows += '<div class="info-row"><span class="label">' + esc(k) + ':</span><span class="value">' + esc(misc[k]) + '</span></div>';
+  }
+  return renderSection('Misc Info', rows);
+}
+
+function renderSequenceFile(seq) {
+  if (!seq) return '';
+  return '<div class="sequence-file">' +
+    '<div class="seq-label">Sequence File:</div>' +
+    '<div class="seq-path">' + esc(seq.path) + '</div>' +
+    '<div class="seq-version">Version: ' + esc(seq.version) + '</div></div>';
+}
+
+function renderStepSummary(data) {
+  var allSteps = [];
+  (data.stepGroups || []).forEach(function(g) { allSteps = allSteps.concat(g.steps || []); });
+  var counts = countStatuses(allSteps);
+  var result = data.header.result;
+  var causes = result === 'Failed' ? findFailCauses(allSteps) : [];
+
+  var html = '<div class="step-summary">';
+  if (causes.length > 0) {
+    html += '<span class="cause">Step caused UUT Failed: ' + causes.map(esc).join(', ') +
+      ' <span class="check">&#10003;</span></span>';
+  } else if (result === 'Passed') {
+    html += '<span class="cause passed-cause">UUT Passed &#10003;</span>';
+  }
+  html += '<span style="margin-left:16px;color:#666;font-weight:600;">Step status (all):</span>';
+
+  var stats = [
+    ['green', 'Passed', counts.Passed],
+    ['red', 'Failed', counts.Failed],
+    ['green', 'Done', counts.Done],
+    ['orange', 'Error', counts.Error],
+    ['gray', 'Skipped', counts.Skipped],
+    ['blue', 'Terminated', counts.Terminated]
+  ];
+  for (var i = 0; i < stats.length; i++) {
+    if (stats[i][2] > 0) {
+      html += '<span class="stat"><span class="dot ' + stats[i][0] + '"></span> ' +
+        stats[i][1] + ': ' + stats[i][2] + '</span>';
+    }
+  }
+  html += '</div>';
+  return html;
+}
+
+function renderMeasTable(measurements, indent) {
+  if (!measurements || !measurements.length) return '';
+  var html = '<div style="padding-left:' + indent + 'px;padding-right:8px;padding-bottom:2px;"><div class="table-wrap">' +
+    '<table class="meas-table"><thead><tr>' +
+    '<th>Measurement:</th><th>Low limit:</th><th>High limit:</th><th>Units:</th><th>Comparison type:</th>' +
+    '</tr></thead><tbody>';
+  for (var i = 0; i < measurements.length; i++) {
+    var m = measurements[i];
+    var failed = m.status === 'Failed';
+    var numAttr = (m.value != null && !isNaN(parseFloat(m.value))) ? ' data-numval="' + esc(String(m.value)) + '"' : '';
+    var loAttr = (m.lowLimit != null && !isNaN(parseFloat(m.lowLimit))) ? ' data-numval="' + esc(String(m.lowLimit)) + '"' : '';
+    var hiAttr = (m.highLimit != null && !isNaN(parseFloat(m.highLimit))) ? ' data-numval="' + esc(String(m.highLimit)) + '"' : '';
+    html += '<tr' + (failed ? ' style="background:#FFF0F0;"' : '') + '>' +
+      '<td' + numAttr + (failed ? ' style="color:#CC0000;font-weight:600;"' : '') + '>' + esc(m.value) + '</td>' +
+      '<td' + loAttr + '>' + esc(m.lowLimit != null ? m.lowLimit : '') + '</td>' +
+      '<td' + hiAttr + '>' + esc(m.highLimit != null ? m.highLimit : '') + '</td>' +
+      '<td>' + esc(m.units || '') + '</td>' +
+      '<td class="comp-type">' + esc(COMP[m.compType] || m.compType || '') + '</td></tr>';
+  }
+  html += '</tbody></table></div></div>';
+  return html;
+}
+
+function renderAttachments(attachments, indent) {
+  if (!attachments || !attachments.length) return '';
+  var html = '<div style="padding-left:' + indent + 'px;padding-right:8px;padding-bottom:4px;">';
+  for (var i = 0; i < attachments.length; i++) {
+    var a = attachments[i];
+    html += '<div class="attachment">';
+    if (a.label) html += '<div class="att-label">' + esc(a.label) + '</div>';
+    if (a.type === 'image' && a.dataUri) {
+      html += '<img src="' + a.dataUri + '" alt="' + esc(a.label || 'attachment') + '">';
+    } else if (a.type === 'audio' && a.dataUri) {
+      html += '<audio controls src="' + a.dataUri + '"></audio>';
+    } else if (a.type === 'html' && a.html) {
+      html += '<div style="font-size:12px;line-height:1.4;">' + a.html + '</div>';
+    }
+    html += '</div>';
+  }
+  html += '</div>';
+  return html;
+}
+
+function renderStringTable(stringValues, indent) {
+  if (!stringValues || !stringValues.length) return '';
+  var html = '<div style="padding-left:' + indent + 'px;padding-right:8px;padding-bottom:2px;"><div class="table-wrap">' +
+    '<table class="meas-table"><thead><tr>' +
+    '<th>Name:</th><th style="width:70px;"></th><th>String value:</th><th>String limit:</th><th>Comparison type:</th>' +
+    '</tr></thead><tbody>';
+  for (var i = 0; i < stringValues.length; i++) {
+    var sv = stringValues[i];
+    var failed = sv.status === 'Failed';
+    html += '<tr' + (failed ? ' style="background:#FFF0F0;"' : '') + '>' +
+      '<td>' + esc(sv.name) + '</td>' +
+      '<td class="cell-status">' + pill(sv.status) + '</td>' +
+      '<td' + (failed ? ' style="color:#CC0000;"' : '') + '>' + esc(sv.value) + '</td>' +
+      '<td>' + esc(sv.limit || '') + '</td>' +
+      '<td class="comp-type">' + esc(COMP[sv.compType] || sv.compType || '') + '</td></tr>';
+  }
+  html += '</tbody></table></div></div>';
+  return html;
+}
+
+function renderStep(step, depth) {
+  if (step.type === 'SequenceCall' && step.children && step.children.length > 0) {
+    var isFailed = step.status === 'Failed';
+    var collapsed = !isFailed;
+    var count = 0;
+    (function countLeaf(list) {
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].children && list[i].children.length > 0) countLeaf(list[i].children);
+        else count++;
+      }
+    })(step.children);
+    var isTopLevel = depth === 0;
+    var cls = isTopLevel ? 'step-subgroup-header top-level' : 'step-subgroup-header';
+    var bodyCls = isTopLevel ? 'step-subgroup-body top-level' : 'step-subgroup-body';
+    var html = '<div class="' + cls + (collapsed ? ' collapsed' : '') + '" onclick="toggleSection(this)">' +
+      '<span class="toggle">&#9660;</span>' +
+      (isTopLevel ? '<span class="icon-square"></span> ' : '') +
+      esc(step.name) +
+      (step.stepTime != null ? ' <span class="step-time">(' + step.stepTime + 's)</span>' : '') +
+      '<span class="subgroup-badge">' + badge(step.status) + ' ' + count + ' steps</span>' +
+      '</div>';
+    html += '<div class="' + bodyCls + (collapsed ? ' hidden' : '') + '">';
+    for (var i = 0; i < step.children.length; i++) {
+      html += renderStep(step.children[i], depth + 1);
+    }
+    html += '</div>';
+    return html;
+  }
+
+  var indent = 20 + depth * 28;
+  var tableIndent = indent + 24;
+  var isFailed = step.status === 'Failed';
+  var html = '';
+
+  html += '<div class="step-row"' + (isFailed ? ' style="background:#FFF5F5;"' : '') + '>' +
+    '<div class="step-left">' +
+    '<span class="step-indent" style="width:' + indent + 'px;"></span>' +
+    stepIcon(step.type) +
+    '<span class="step-name"' + (isFailed ? ' style="color:#CC0000;font-weight:600;"' : '') + '>' +
+    esc(step.name) +
+    (step.stepTime != null ? ' <span class="step-time">(step time: ' + step.stepTime + ')</span>' : '') +
+    '</span></div>' + badge(step.status) + '</div>';
+
+  if (step.value != null) {
+    html += '<div class="step-value" style="padding-left:' + tableIndent + 'px;">' +
+      '<span class="val-label">Value:</span><span class="val-text">' + esc(step.value) + '</span></div>';
+  }
+  if (step.detail) {
+    html += '<div class="step-misc" style="padding-left:' + tableIndent + 'px;">' + esc(step.detail) + '</div>';
+  }
+  if (step.measurements) html += renderMeasTable(step.measurements, tableIndent);
+  if (step.stringValues) html += renderStringTable(step.stringValues, tableIndent);
+  if (step.attachments) html += renderAttachments(step.attachments, tableIndent);
+
+  if (step.children) {
+    for (var i = 0; i < step.children.length; i++) {
+      html += renderStep(step.children[i], depth + 1);
+    }
+  }
+  return html;
+}
+
+function renderStepGroups(groups) {
+  if (!groups) return '';
+  var html = '<div class="steps-container">';
+  for (var g = 0; g < groups.length; g++) {
+    var group = groups[g];
+    var steps = group.steps || [];
+    var hasFail = false;
+    (function checkFail(list) {
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].status === 'Failed') hasFail = true;
+        if (list[i].children) checkFail(list[i].children);
+      }
+    })(steps);
+    var collapsed = !hasFail;
+    html += '<div class="step-group-header' + (collapsed ? ' collapsed' : '') + '" onclick="toggleSection(this)">' +
+      '<span class="toggle">&#9660;</span>' +
+      '<span class="icon-square"></span> ' +
+      esc(group.name) + ' (' + steps.length + ')</div>';
+    html += '<div class="step-group-body' + (collapsed ? ' hidden' : '') + '">';
+    for (var s = 0; s < steps.length; s++) {
+      html += renderStep(steps[s], 0);
+    }
+    if (group.attachments) html += renderAttachments(group.attachments, 20);
+    html += '</div>';
+  }
+  html += '</div>';
+  return html;
+}
+
+function renderReference() {
+  return '<div style="margin-top:32px;padding:16px;background:#f9f9f9;border:1px solid #ddd;font-size:12px;">' +
+    '<div style="font-weight:700;font-size:14px;margin-bottom:12px;color:#333;">Reference</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;">' +
+    '<div><div style="font-weight:700;margin-bottom:6px;color:#555;">Step Types</div>' +
+    '<div class="table-wrap"><table style="width:100%;border-collapse:collapse;font-size:11.5px;min-width:320px;">' +
+    '<tr style="background:#eee;"><th style="text-align:left;padding:3px 8px;">Code</th><th style="text-align:left;padding:3px 8px;">Type</th><th style="text-align:left;padding:3px 8px;">Description</th></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>SequenceCall</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Sequence Call</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Groups related steps (hierarchy)</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>ET_NLT</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Numeric Limit</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Single numeric measurement vs limits</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>ET_MNLT</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Multiple Numeric</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Multiple numeric measurements in one step</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>ET_PFT</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Pass/Fail</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Boolean pass/fail (no value)</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>ET_MPFT</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Multiple Pass/Fail</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Multiple pass/fail tests in one step</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>ET_SVT</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">String Value</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Single string comparison test</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>ET_MSVT</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Multiple String</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Multiple string comparisons in one step</td></tr>' +
+    '<tr><td style="padding:2px 8px;"><code>ET_MEVT</code></td><td style="padding:2px 8px;">Media Evidence</td><td style="padding:2px 8px;">Measurement step with embedded media (audio, chart image)</td></tr>' +
+    '</table></div></div>' +
+    '<div><div style="font-weight:700;margin-bottom:6px;color:#555;">Comparison Operators</div>' +
+    '<div class="table-wrap"><table style="width:100%;border-collapse:collapse;font-size:11.5px;min-width:320px;">' +
+    '<tr style="background:#eee;"><th style="text-align:left;padding:3px 8px;">Operator</th><th style="text-align:left;padding:3px 8px;">Display</th><th style="text-align:left;padding:3px 8px;">Logic</th></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>EQ</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">EQ (==)</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">value == limit</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>GE</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">GE (&gt;=)</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">value &gt;= LowLimit</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>LE</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">LE (&lt;=)</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">value &lt;= HighLimit</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>GELE</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">GELE (&gt;= AND &lt;=)</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">LowLimit &lt;= value &lt;= HighLimit</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>GTLT</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">GTLT (&gt; AND &lt;)</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">LowLimit &lt; value &lt; HighLimit</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>LOG</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">LOG (log only)</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">No comparison, record value only</td></tr>' +
+    '<tr><td style="padding:2px 8px;border-bottom:1px solid #eee;"><code>CASESENSIT</code></td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Case Sensitive</td><td style="padding:2px 8px;border-bottom:1px solid #eee;">Exact string match</td></tr>' +
+    '<tr><td style="padding:2px 8px;"><code>CASEINSENSIT</code></td><td style="padding:2px 8px;">Case Insensitive</td><td style="padding:2px 8px;">Case-insensitive string match</td></tr>' +
+    '</table></div></div></div>' +
+    '<div style="margin-top:12px;"><div style="font-weight:700;margin-bottom:6px;color:#555;">Status Values</div>' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;">' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;">' + badge('Passed') + ' Test met criteria</span>' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;">' + badge('Failed') + ' Test did not meet criteria</span>' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;">' + badge('Done') + ' Action completed (no pass/fail)</span>' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;">' + badge('Error') + ' Runtime error during test</span>' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;">' + badge('Skipped') + ' Step was skipped</span>' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;">' + badge('Terminated') + ' Execution was terminated</span>' +
+    '</div></div>' +
+    '<div style="margin-top:12px;"><div style="font-weight:700;margin-bottom:6px;color:#555;">Report Header Properties</div>' +
+    '<div style="font-size:11.5px;color:#555;line-height:1.6;">' +
+    '<code>type</code> (UUT|UUR) &middot; <code>Start</code> (local datetime) &middot; <code>Start_utc</code> (UTC datetime) &middot; ' +
+    '<code>Result</code> (Passed|Failed|Error|Terminated) &middot; <code>SN</code> (Serial number) &middot; <code>PN</code> (Part number) &middot; ' +
+    '<code>Rev</code> (Revision) &middot; <code>MachineName</code> (Station name) &middot; <code>Location</code> &middot; ' +
+    '<code>Purpose</code> &middot; <code>UserLoginName</code> (Operator) &middot; <code>Process.Code</code> (Test operation code)' +
+    '</div></div></div>';
+}
+
+function renderReport(data) {
+  _reportData = data;
+  var root = document.getElementById('report-root');
+  var html = '<div class="report-container">';
+  html += renderTopBar(data);
+  html += renderBanner(data.header.result);
+  html += renderToolbar();
+  html += renderUUTInfo(data.header);
+  html += renderStationData(data.stationData, data.links);
+  html += renderSubunits(data.subunits);
+  html += renderMiscInfo(data.miscInfo);
+  html += renderSequenceFile(data.sequenceFile);
+  html += renderStepSummary(data);
+  html += renderStepGroups(data.stepGroups);
+  html += renderReference();
+  var schemaLine = 'AN &amp; Factory Test Report';
+  if (data.schema && data.schema.name) {
+    schemaLine = esc(data.schema.name) + ' v' + esc(data.schema.version);
+    if (data.schema.compat) {
+      schemaLine += ' (' + esc(data.schema.compat) + ' compatible)';
+    }
+    schemaLine += ' &middot; Server ' + esc(data.sequenceFile.version);
+  }
+  html += '<div style="margin-top:16px;padding:8px 12px;background:#f5f5f5;border:1px solid #e0e0e0;' +
+    'font-size:10.5px;color:#888;text-align:center;border-radius:4px;">' +
+    schemaLine + '</div>';
+  html += '</div>';
+  root.innerHTML = html;
+  document.title = 'Test Report - ' + (data.header.serialNumber || 'Unknown');
+}
+
+function toggleSection(el) {
+  el.classList.toggle('collapsed');
+  var body = el.nextElementSibling;
+  if (body) body.classList.toggle('hidden');
+}
+
+var SAMPLE_DATA = {
+  header: {
+    result: 'Failed', serialNumber: '12000152', partNumber: 'OLC-140-C',
+    revision: '8', productName: '',
+    startDateTime: '2021-Sep-19 10:33:58', utcStartDateTime: '2021-Sep-19 08:33:58',
+    operator: 'Janis', executionTime: '160.895 seconds (02 m 41 s)',
+    testOperation: 'PCBA (demo) (code:1100)', errorCode: '0'
+  },
+  stationData: { 'Station Name': 'af-demo-01', 'Location': 'HQ', 'Purpose': 'demo' },
+  subunits: [{ type: 'NeuronID', partNumber: 'OLC-140-C', serialNumber: '05024AE38100', revision: '8' }],
+  miscInfo: { 'Batch number': 'BATCH-2021-09-19', 'Fixture ID': 'FIX-A03' },
+  sequenceFile: {
+    path: 'C:\\TestStand\\OLC 140 Control Board\\Seq\\OLC 140 Control Board v1.6.seq',
+    version: '1.6.0.0'
+  },
+  stepGroups: [
+    {
+      name: 'Main',
+      steps: [
+        { name: 'Jig Power-up', type: 'SequenceCall', stepTime: '4.8027649', status: 'Passed' },
+        { name: 'Power-On test', type: 'SequenceCall', stepTime: '27.6545902', status: 'Passed' },
+        {
+          name: 'Establish contact with UUT', type: 'SequenceCall', stepTime: '30.6371863', status: 'Passed',
+          children: [
+            { name: 'iLON_Set IP', type: 'Action', stepTime: '2.8039488', status: 'Passed', value: 'Passed' },
+            {
+              name: 'iLON_Get Templates', type: 'ET_MSVT', stepTime: '0.0216609', status: 'Passed',
+              stringValues: [
+                { name: 'GetTemplates', status: 'Passed', value: 'PASSED', limit: 'PASSED', compType: 'EQ' },
+                { name: 'HasCorrectProgramID', status: 'Passed', value: 'PASSED', limit: 'PASSED', compType: 'EQ' }
+              ]
+            },
+            {
+              name: 'Apply UUT SP - Verify Signal Level', type: 'ET_NLT', stepTime: '0.5086853', status: 'Passed',
+              measurements: [
+                { value: '1.91577795544413', lowLimit: '1.8', highLimit: '2.1', units: 'volt rms', compType: 'GELE' }
+              ]
+            },
+            {
+              name: 'iLON_Read SP', type: 'ET_MSVT', stepTime: '0.3118022', status: 'Passed',
+              detail: 'ProgramID: 900082481E041002',
+              stringValues: [
+                { name: 'GetServicePin', status: 'Passed', value: 'PASSED', limit: 'PASSED', compType: 'EQ' },
+                { name: 'NoTimeout', status: 'Passed', value: 'PASSED', limit: 'PASSED', compType: 'EQ' }
+              ]
+            },
+            { name: 'MiscUUTInfo_NeuronID', type: 'Misc', stepTime: '0.0142381', status: 'Done' },
+            { name: 'iLON_Configure', type: 'Action', stepTime: '22.8326896', status: 'Passed', value: 'Passed' },
+            { name: 'iLON_CommandsCompleted?', type: 'ET_PFT', stepTime: '0.9032913', status: 'Passed', value: 'Passed' },
+            { name: 'Wait 3s', type: 'Wait', stepTime: '3.0074197', status: 'Done' }
+          ]
+        },
+        { name: 'Test IO', type: 'SequenceCall', stepTime: '31.5546121', status: 'Passed' },
+        {
+          name: 'DALI Test', type: 'SequenceCall', stepTime: '38.0247909', status: 'Failed',
+          children: [
+            {
+              name: 'DALI Forward Current', type: 'ET_NLT', stepTime: '2.4510223', status: 'Failed',
+              measurements: [{ value: '350.892', lowLimit: '100', highLimit: '300', units: 'mA', compType: 'GELE', status: 'Failed' }]
+            },
+            {
+              name: 'DALI Response Time', type: 'ET_NLT', stepTime: '5.1023881', status: 'Passed',
+              measurements: [{ value: '22.5', highLimit: '50', units: 'ms', compType: 'LE' }]
+            },
+            {
+              name: 'DALI Address Verify', type: 'ET_MSVT', stepTime: '1.0301445', status: 'Failed',
+              stringValues: [{ name: 'AddressMatch', status: 'Failed', value: 'NO_RESPONSE', limit: 'OK', compType: 'EQ' }]
+            },
+            {
+              name: 'DALI Bus Voltage', type: 'ET_NLT', stepTime: '0.5102334', status: 'Done',
+              measurements: [{ value: '16.234', units: 'V', compType: 'LOG' }]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      name: 'Cleanup',
+      steps: [
+        { name: 'iLON_Unconfigure', type: 'Action', stepTime: '6.6230202', status: 'Passed', value: 'Passed' },
+        { name: 'Wait 20s', type: 'Wait', stepTime: '20.0177992', status: 'Done' },
+        { name: 'Clear Test', type: 'Action', stepTime: '1.1545993', status: 'Done' }
+      ]
+    }
+  ]
+};
+
+renderReport(SAMPLE_DATA);
+</script>
+</body>
+</html>
