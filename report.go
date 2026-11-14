@@ -189,20 +189,20 @@ var rptTestIDGroupMap = map[string]string{
 func cmdReportsRender(args []string) {
 	if len(args) < 1 {
 		fmt.Fprintln(os.Stderr, "Usage: anandfactory reports render <dir>")
-		fmt.Fprintln(os.Stderr, "  <dir> must contain manifest.json and system_results.json")
+		fmt.Fprintln(os.Stderr, "  <dir> must contain manifest.json and a *_results.json file")
 		os.Exit(1)
 	}
 	dir := args[0]
 	manifestPath := filepath.Join(dir, "manifest.json")
-	resultsPath := filepath.Join(dir, "system_results.json")
 	outputPath := filepath.Join(dir, "report.html")
 
 	if _, err := os.Stat(manifestPath); err != nil {
 		fmt.Fprintf(os.Stderr, "manifest.json not found in %s\n", dir)
 		os.Exit(1)
 	}
-	if _, err := os.Stat(resultsPath); err != nil {
-		fmt.Fprintf(os.Stderr, "system_results.json not found in %s\n", dir)
+	resultsPath := detectLocalResultsFile(dir, manifestPath)
+	if resultsPath == "" {
+		fmt.Fprintf(os.Stderr, "no results file found in %s\n", dir)
 		os.Exit(1)
 	}
 
@@ -219,6 +219,48 @@ func cmdReportsRender(args []string) {
 		os.Exit(1)
 	}
 	fmt.Printf("Report written to %s\n", outputPath)
+}
+
+func detectLocalResultsFile(dir, manifestPath string) string {
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return ""
+	}
+	var m struct {
+		ResultsFile string `json:"results_file"`
+		Stage       string `json:"stage"`
+	}
+	if json.Unmarshal(data, &m) != nil {
+		return ""
+	}
+	if m.ResultsFile != "" {
+		p := filepath.Join(dir, m.ResultsFile)
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	if m.Stage != "" {
+		p := filepath.Join(dir, m.Stage+"_results.json")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		n := e.Name()
+		if strings.HasSuffix(n, "_results.json") || n == "manufacturing_results.json" {
+			if info, err := e.Info(); err == nil && info.Size() > 20 {
+				return filepath.Join(dir, n)
+			}
+		}
+	}
+	return ""
 }
 
 func renderLocalReport(manifestPath, resultsPath, outputPath, logoPath string) error {
