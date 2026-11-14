@@ -2,24 +2,25 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	anandfactory "anandfactory/sdk"
 )
 
 const cliVersion = "0.8.0"
 
 type client struct {
-	baseURL    string
-	token      string
-	httpClient *http.Client
+	sdk        *anandfactory.Client
+	raw        *anandfactory.RawClient
 	jsonOutput bool
 	dryRun     bool
 }
@@ -75,6 +76,10 @@ func main() {
 	}
 	if cmd == "schema" {
 		cmdSchema(os.Args[2:])
+		return
+	}
+	if cmd == "reports" && len(os.Args) > 2 && os.Args[2] == "render" {
+		cmdReportsRender(os.Args[3:])
 		return
 	}
 
@@ -213,6 +218,8 @@ Commands:
   ai usage [summary]                     View AI usage logs
   ai budgets [set <org_id> <limit>]      View/set AI budgets
 
+  reports render <dir>         Render WATS report locally from manifest + results
+
   schema [command]             Show API schema (agent self-discovery)
   version                     Show CLI version
 
@@ -314,12 +321,14 @@ func newClient() (*client, error) {
 		}
 	}
 
+	sdk := anandfactory.New(url, token).
+		WithUserAgent("anandfactory-cli/" + cliVersion)
+
 	return &client{
-		baseURL:    url,
-		token:      token,
+		sdk:        sdk,
+		raw:        sdk.Raw(),
 		jsonOutput: jsonOutput,
 		dryRun:     dryRun,
-		httpClient: &http.Client{Timeout: 10 * time.Minute},
 	}, nil
 }
 
@@ -491,158 +500,62 @@ func cmdConfigure(args []string) {
 	fmt.Printf("  Token: %s...%s\n", cfg.Token[:min(8, len(cfg.Token))], cfg.Token[max(0, len(cfg.Token)-4):])
 }
 
-// --- HTTP helpers ---
+// --- HTTP helpers (delegated to SDK transport) ---
+
+func (c *client) ctx() context.Context { return context.Background() }
 
 func (c *client) get(path string) ([]byte, error) {
-	return c.do("GET", path, nil)
+	return c.raw.Get(c.ctx(), path)
 }
 
 func (c *client) post(path string, body any) ([]byte, error) {
-	data, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
 	if c.dryRun {
-		return c.dryRunResult("POST", path, data)
+		return c.dryRunResult("POST", path, body)
 	}
-	return c.do("POST", path, bytes.NewReader(data))
+	return c.raw.Post(c.ctx(), path, body)
 }
 
 func (c *client) put(path string, body any) ([]byte, error) {
-	data, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
 	if c.dryRun {
-		return c.dryRunResult("PUT", path, data)
+		return c.dryRunResult("PUT", path, body)
 	}
-	return c.do("PUT", path, bytes.NewReader(data))
+	return c.raw.Put(c.ctx(), path, body)
 }
 
 func (c *client) patch(path string, body any) ([]byte, error) {
-	data, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
 	if c.dryRun {
-		return c.dryRunResult("PATCH", path, data)
+		return c.dryRunResult("PATCH", path, body)
 	}
-	return c.do("PATCH", path, bytes.NewReader(data))
+	return c.raw.Patch(c.ctx(), path, body)
 }
 
 func (c *client) del(path string) ([]byte, error) {
 	if c.dryRun {
 		return c.dryRunResult("DELETE", path, nil)
 	}
-	return c.do("DELETE", path, nil)
+	return c.raw.Delete(c.ctx(), path)
 }
 
-func (c *client) dryRunResult(method, path string, body []byte) ([]byte, error) {
+func (c *client) dryRunResult(method, path string, body any) ([]byte, error) {
 	result := map[string]any{
 		"dry_run": true,
 		"method":  method,
-		"url":     c.baseURL + "/api/v1" + path,
+		"url":     c.sdk.BaseURL() + "/api/v1" + path,
 	}
 	if body != nil {
-		var parsed any
-		if json.Unmarshal(body, &parsed) == nil {
-			result["body"] = parsed
+		data, err := json.Marshal(body)
+		if err == nil {
+			var parsed any
+			if json.Unmarshal(data, &parsed) == nil {
+				result["body"] = parsed
+			}
 		}
 	}
 	return json.Marshal(result)
 }
 
-func (c *client) do(method, path string, body io.Reader) ([]byte, error) {
-	url := c.baseURL + "/api/v1" + path
-	req, err := http.NewRequest(method, url, body)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read response: %w", err)
-	}
-
-	if resp.StatusCode >= 400 {
-		var errResp struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(data, &errResp) == nil && errResp.Error != "" {
-			return nil, fmt.Errorf("%s (%d)", errResp.Error, resp.StatusCode)
-		}
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data))
-	}
-
-	return data, nil
-}
-
 func (c *client) uploadFile(path, fieldName, filePath, category string, extraFields ...string) ([]byte, error) {
-	file, err := os.Open(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("open file: %w", err)
-	}
-	defer file.Close()
-
-	var buf bytes.Buffer
-	w := multipart.NewWriter(&buf)
-
-	if category != "" {
-		w.WriteField("category", category)
-	}
-	for i := 0; i+1 < len(extraFields); i += 2 {
-		w.WriteField(extraFields[i], extraFields[i+1])
-	}
-
-	part, err := w.CreateFormFile(fieldName, filepath.Base(filePath))
-	if err != nil {
-		return nil, err
-	}
-	if _, err := io.Copy(part, file); err != nil {
-		return nil, err
-	}
-	w.Close()
-
-	url := c.baseURL + "/api/v1" + path
-	req, err := http.NewRequest("POST", url, &buf)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Content-Type", w.FormDataContentType())
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("upload failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	if resp.StatusCode >= 400 {
-		var errResp struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(data, &errResp) == nil && errResp.Error != "" {
-			return nil, fmt.Errorf("%s (%d)", errResp.Error, resp.StatusCode)
-		}
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data))
-	}
-
-	return data, nil
+	return c.raw.UploadFile(c.ctx(), path, fieldName, filePath, category, extraFields...)
 }
 
 func (c *client) uploadPatches(path string, files []string, message, author, stationID string) ([]byte, error) {
@@ -677,187 +590,30 @@ func (c *client) uploadPatches(path string, files []string, message, author, sta
 	}
 	w.Close()
 
-	url := c.baseURL + "/api/v1" + path
-	req, err := http.NewRequest("POST", url, &buf)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Content-Type", w.FormDataContentType())
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("upload failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 400 {
-		var errResp struct{ Error string `json:"error"` }
-		if json.Unmarshal(data, &errResp) == nil && errResp.Error != "" {
-			return nil, fmt.Errorf("%s (%d)", errResp.Error, resp.StatusCode)
-		}
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data))
-	}
-	return data, nil
+	return c.raw.PostMultipart(c.ctx(), path, &buf, w.FormDataContentType())
 }
 
 func (c *client) uploadBuild(path, filePath, target string) ([]byte, error) {
-	file, err := os.Open(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("open file: %w", err)
-	}
-	defer file.Close()
-
-	var buf bytes.Buffer
-	w := multipart.NewWriter(&buf)
-	w.WriteField("target", target)
-	part, err := w.CreateFormFile("binary", filepath.Base(filePath))
-	if err != nil {
-		return nil, err
-	}
-	io.Copy(part, file)
-	w.Close()
-
-	url := c.baseURL + "/api/v1" + path
-	req, err := http.NewRequest("POST", url, &buf)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Content-Type", w.FormDataContentType())
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("upload failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 400 {
-		var errResp struct{ Error string `json:"error"` }
-		if json.Unmarshal(data, &errResp) == nil && errResp.Error != "" {
-			return nil, fmt.Errorf("%s (%d)", errResp.Error, resp.StatusCode)
-		}
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data))
-	}
-	return data, nil
+	return c.raw.UploadFile(c.ctx(), path, "binary", filePath, "", "target", target)
 }
 
 func (c *client) uploadRun(path, manifestPath, resultsPath, reportPath string) ([]byte, error) {
-	var buf bytes.Buffer
-	w := multipart.NewWriter(&buf)
-
-	mf, err := os.Open(manifestPath)
-	if err != nil {
-		return nil, fmt.Errorf("open manifest: %w", err)
-	}
-	part, err := w.CreateFormFile("manifest", filepath.Base(manifestPath))
-	if err != nil {
-		mf.Close()
-		return nil, err
-	}
-	io.Copy(part, mf)
-	mf.Close()
-
+	files := map[string]string{"manifest": manifestPath}
 	if resultsPath != "" {
-		rf, err := os.Open(resultsPath)
-		if err == nil {
-			part, _ := w.CreateFormFile("results", filepath.Base(resultsPath))
-			io.Copy(part, rf)
-			rf.Close()
+		if _, err := os.Stat(resultsPath); err == nil {
+			files["results"] = resultsPath
 		}
 	}
-
 	if reportPath != "" {
-		rf, err := os.Open(reportPath)
-		if err == nil {
-			part, _ := w.CreateFormFile("report", filepath.Base(reportPath))
-			io.Copy(part, rf)
-			rf.Close()
+		if _, err := os.Stat(reportPath); err == nil {
+			files["report"] = reportPath
 		}
 	}
-
-	w.Close()
-
-	url := c.baseURL + "/api/v1" + path
-	req, err := http.NewRequest("POST", url, &buf)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Content-Type", w.FormDataContentType())
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("upload failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 400 {
-		var errResp struct{ Error string `json:"error"` }
-		if json.Unmarshal(data, &errResp) == nil && errResp.Error != "" {
-			return nil, fmt.Errorf("%s (%d)", errResp.Error, resp.StatusCode)
-		}
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data))
-	}
-	return data, nil
+	return c.raw.UploadMultiFiles(c.ctx(), path, files, nil)
 }
 
 func (c *client) downloadFile(path, destPath string, useServerName bool) error {
-	url := c.baseURL + "/api/v1" + path
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("download failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		data, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(data))
-	}
-
-	if useServerName {
-		if cd := resp.Header.Get("Content-Disposition"); cd != "" {
-			if fn := parseContentDispositionFilename(cd); fn != "" {
-				destPath = fn
-			}
-		}
-	}
-
-	out, err := os.Create(destPath)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-
-	written, err := io.Copy(out, resp.Body)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(os.Stderr, "Downloaded %s (%.1f MB)\n", destPath, float64(written)/(1024*1024))
-	return nil
-}
-
-func parseContentDispositionFilename(cd string) string {
-	for _, part := range strings.Split(cd, ";") {
-		part = strings.TrimSpace(part)
-		if strings.HasPrefix(part, "filename=") {
-			fn := strings.TrimPrefix(part, "filename=")
-			fn = strings.Trim(fn, `"`)
-			if fn != "" {
-				return fn
-			}
-		}
-	}
-	return ""
+	return c.raw.DownloadToFile(c.ctx(), path, destPath, useServerName)
 }
 
 // --- Output helpers ---
