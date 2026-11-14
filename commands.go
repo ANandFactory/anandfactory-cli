@@ -1291,25 +1291,24 @@ func cmdStationBuild(c *client, args []string) error {
 		c.printResult(data)
 		return nil
 	}
-	bc := []string{fmt.Sprintf("anandfactory stations download %s %s", id, target)}
-	if target == "all" {
-		// BuildStation SDK doesn't handle "all" target with query params directly; use raw
-		programID := flagVal(os.Args, "--program")
-		qs := ""
-		if programID != "" {
-			qs = "&program_id=" + programID
-		}
-		data, err := c.post("/stations/"+id+"/build?target=all"+qs, nil)
-		if err != nil {
-			return err
-		}
-		c.printResult(data,
-			fmt.Sprintf("anandfactory stations download %s linux-amd64", id),
-			fmt.Sprintf("anandfactory stations download %s darwin-arm64", id),
-		)
-		return nil
+	var opts *anandfactory.BuildOpts
+	if programID := flagVal(os.Args, "--program"); programID != "" {
+		opts = &anandfactory.BuildOpts{ProgramID: programID}
 	}
-	result, err := c.sdk.BuildStation(c.ctx(), id, target)
+	if releaseID := flagVal(os.Args, "--release"); releaseID != "" {
+		if opts == nil {
+			opts = &anandfactory.BuildOpts{}
+		}
+		opts.ReleaseID = releaseID
+	}
+	if ver := flagVal(os.Args, "--version"); ver != "" {
+		if opts == nil {
+			opts = &anandfactory.BuildOpts{}
+		}
+		opts.Version = ver
+	}
+	bc := []string{fmt.Sprintf("anandfactory stations download %s %s", id, target)}
+	result, err := c.sdk.BuildStation(c.ctx(), id, target, opts)
 	if err != nil {
 		return err
 	}
@@ -1334,7 +1333,11 @@ func cmdStationDownload(c *client, args []string) error {
 	if destPath == "" {
 		destPath = fmt.Sprintf("station-%s-%s.zip", id[:min(8, len(id))], target)
 	}
-	if err := c.sdk.DownloadStationBinary(c.ctx(), id, target, destPath); err != nil {
+	var dlOpts *anandfactory.BuildOpts
+	if programID := flagVal(os.Args, "--program"); programID != "" {
+		dlOpts = &anandfactory.BuildOpts{ProgramID: programID}
+	}
+	if err := c.sdk.DownloadStationBinary(c.ctx(), id, target, destPath, dlOpts); err != nil {
 		return err
 	}
 	fmt.Printf("Downloaded to %s\n", destPath)
