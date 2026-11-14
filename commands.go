@@ -431,6 +431,9 @@ func dispatch(c *client, cmd string, args []string) error {
 			return fmt.Errorf("unknown subcommand: ai %s", args[0])
 		}
 
+	case "audit-logs", "audit":
+		return cmdAuditLogs(c, args)
+
 	default:
 		return fmt.Errorf("unknown command: %s (run 'omi-fct-cli help')", cmd)
 	}
@@ -3331,6 +3334,58 @@ func cmdAITranscribe(c *client, args []string) error {
 		return err
 	}
 	c.printResult(data)
+	return nil
+}
+
+// --- Audit Logs ---
+
+func cmdAuditLogs(c *client, args []string) error {
+	path := "/audit-logs?limit=50"
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--action":
+			if i+1 < len(args) {
+				path += "&action=" + url.QueryEscape(args[i+1])
+				i++
+			}
+		case "--actor":
+			if i+1 < len(args) {
+				path += "&actor=" + url.QueryEscape(args[i+1])
+				i++
+			}
+		case "--since":
+			if i+1 < len(args) {
+				path += "&since=" + url.QueryEscape(args[i+1])
+				i++
+			}
+		case "--limit":
+			if i+1 < len(args) {
+				path = strings.Replace(path, "limit=50", "limit="+args[i+1], 1)
+				i++
+			}
+		}
+	}
+	data, err := c.get(path)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var logs []map[string]any
+	json.Unmarshal(data, &logs)
+	if len(logs) == 0 {
+		fmt.Println("No audit logs found.")
+		return nil
+	}
+	var rows [][]string
+	for _, l := range logs {
+		ts := parseTime(mapStr(l, "timestamp"))
+		rows = append(rows, []string{ts, mapStr(l, "action"), mapStr(l, "actor_name"), mapStr(l, "ip")})
+	}
+	c.printTable([]string{"TIME", "ACTION", "ACTOR", "IP"}, rows)
+	fmt.Fprintf(os.Stderr, "\n%d log(s). Use --json for full detail.\n", len(logs))
 	return nil
 }
 
