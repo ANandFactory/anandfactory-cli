@@ -925,7 +925,7 @@ function exportJSON() {
 }
 
 function renderUUTInfo(h) {
-  var serialVal = h.serialNumber ? '<a href="/#device-by-serial/' + encodeURIComponent(h.serialNumber) + '" target="_blank" style="color:inherit;text-decoration:underline;text-underline-offset:2px">' + esc(h.serialNumber) + '</a>' : '';
+  var serialVal = h.serialNumber ? '<a href="/device/' + encodeURIComponent(h.serialNumber) + '" target="_blank" style="color:inherit;text-decoration:underline;text-underline-offset:2px">' + esc(h.serialNumber) + '</a>' : '';
   var left = [
     ['Serial number', serialVal, true], ['Part number', h.partNumber],
     ['Revision', h.revision], ['Product name', h.productName],
