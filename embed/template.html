@@ -732,6 +732,8 @@
   .serial-copy { position: relative; }
   .serial-copy:hover { color: var(--accent, #cc0000); }
   .serial-copy[data-copied="1"]::after { content: "Copied!"; position: absolute; left: 0; top: -1.6em; font-size: 0.7rem; color: #fff; background: #333; padding: 1px 6px; border-radius: 3px; pointer-events: none; }
+  .serial-link { color: #999; text-decoration: none; vertical-align: middle; margin-left: 4px; display: inline-flex; align-items: center; }
+  .serial-link:hover { color: var(--accent, #cc0000); }
 </style>
 </head>
 <body>
@@ -928,7 +930,7 @@ function exportJSON() {
 }
 
 function renderUUTInfo(h) {
-  var serialVal = h.serialNumber ? '<span class="serial-copy" onclick="navigator.clipboard.writeText(\'' + esc(h.serialNumber).replace(/'/g,'\\&#39;') + '\');var t=this;t.dataset.copied=1;setTimeout(function(){t.dataset.copied=0},1200)" style="cursor:pointer" title="Click to copy">' + esc(h.serialNumber) + '</span> <a href="/device/' + encodeURIComponent(h.serialNumber) + '" target="_blank" title="Open device page" style="color:#888;text-decoration:none;font-size:0.85em;vertical-align:middle">&#x1F517;</a>' : '';
+  var serialVal = h.serialNumber ? '<span class="serial-copy" onclick="navigator.clipboard.writeText(\'' + esc(h.serialNumber).replace(/'/g,'\\&#39;') + '\');var t=this;t.dataset.copied=1;setTimeout(function(){t.dataset.copied=0},1200)" style="cursor:pointer" title="Click to copy">' + esc(h.serialNumber) + '</span> <a href="/device/' + encodeURIComponent(h.serialNumber) + '" target="_blank" title="Open device page" class="serial-link"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>' : '';
   var left = [
     ['Serial number', serialVal, true], ['Part number', h.partNumber],
     ['Revision', h.revision], ['Product name', h.productName],
