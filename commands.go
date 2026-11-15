@@ -518,7 +518,7 @@ func cmdStats(c *client) error {
 // --- Products ---
 
 func cmdProductList(c *client) error {
-	products, err := c.sdk.ListProducts(c.ctx())
+	products, err := c.sdk.ListProducts(c.ctx(), nil)
 	if err != nil {
 		return err
 	}
@@ -672,7 +672,7 @@ func cmdAccessList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: access list <product_id>")
 	}
-	access, err := c.sdk.ListProductAccess(c.ctx(), productID)
+	access, err := c.sdk.ListProductAccess(c.ctx(), productID, nil)
 	if err != nil {
 		return err
 	}
@@ -729,7 +729,7 @@ func cmdRevisionList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: revisions list <product_id>")
 	}
-	revisions, err := c.sdk.ListRevisions(c.ctx(), productID)
+	revisions, err := c.sdk.ListRevisions(c.ctx(), productID, nil)
 	if err != nil {
 		return err
 	}
@@ -853,7 +853,7 @@ func cmdProgramList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: programs list <product_id>")
 	}
-	programs, err := c.sdk.ListPrograms(c.ctx(), id)
+	programs, err := c.sdk.ListPrograms(c.ctx(), id, nil)
 	if err != nil {
 		return err
 	}
@@ -988,7 +988,7 @@ func cmdFileList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: files list <revision_id>")
 	}
-	files, err := c.sdk.ListRevisionFiles(c.ctx(), revID)
+	files, err := c.sdk.ListRevisionFiles(c.ctx(), revID, nil)
 	if err != nil {
 		return err
 	}
@@ -1119,7 +1119,7 @@ func cmdFileDownloadLogs(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: files downloads <revision_id>")
 	}
-	logs, err := c.sdk.ListFileDownloadLogs(c.ctx(), revID)
+	logs, err := c.sdk.ListFileDownloadLogs(c.ctx(), revID, nil)
 	if err != nil {
 		return err
 	}
@@ -1130,7 +1130,7 @@ func cmdFileDownloadLogs(c *client, args []string) error {
 // --- Stations ---
 
 func cmdStationList(c *client) error {
-	stations, err := c.sdk.ListStations(c.ctx())
+	stations, err := c.sdk.ListStations(c.ctx(), nil)
 	if err != nil {
 		return err
 	}
@@ -1402,7 +1402,7 @@ func cmdStationDownload(c *client, args []string) error {
 // --- Program Releases ---
 
 func cmdProgramReleaseList(c *client) error {
-	releases, err := c.sdk.ListAllReleases(c.ctx())
+	releases, err := c.sdk.ListAllReleases(c.ctx(), nil)
 	if err != nil {
 		return err
 	}
@@ -1441,7 +1441,7 @@ func cmdProgramReleaseRuns(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: program-releases runs <id> [--verdict PASS|FAIL]")
 	}
-	runs, err := c.sdk.ListProgramReleaseRuns(c.ctx(), id)
+	runs, err := c.sdk.ListProgramReleaseRuns(c.ctx(), id, nil)
 	if err != nil {
 		return err
 	}
@@ -1467,7 +1467,7 @@ func cmdReleaseList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: releases list <program_id>")
 	}
-	releases, err := c.sdk.ListReleases(c.ctx(), programID)
+	releases, err := c.sdk.ListReleases(c.ctx(), programID, nil)
 	if err != nil {
 		return err
 	}
@@ -1648,7 +1648,7 @@ func cmdStationAccessList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: station-access list <station_id>")
 	}
-	acl, err := c.sdk.ListStationAccess(c.ctx(), stationID)
+	acl, err := c.sdk.ListStationAccess(c.ctx(), stationID, nil)
 	if err != nil {
 		return err
 	}
@@ -2101,7 +2101,7 @@ Results file (system_results.json):
 // --- Orgs ---
 
 func cmdOrgList(c *client) error {
-	orgs, err := c.sdk.ListOrgs(c.ctx())
+	orgs, err := c.sdk.ListOrgs(c.ctx(), nil)
 	if err != nil {
 		return err
 	}
@@ -2209,7 +2209,7 @@ func cmdOrgLogoUpload(c *client, args []string) error {
 // --- Roles ---
 
 func cmdRoleList(c *client) error {
-	roles, err := c.sdk.ListRoles(c.ctx())
+	roles, err := c.sdk.ListRoles(c.ctx(), nil)
 	if err != nil {
 		return err
 	}
@@ -2249,7 +2249,7 @@ func cmdRevisionProgramList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: revision-programs list <revision_id>")
 	}
-	programs, err := c.sdk.ListRevisionPrograms(c.ctx(), revID)
+	programs, err := c.sdk.ListRevisionPrograms(c.ctx(), revID, nil)
 	if err != nil {
 		return err
 	}
@@ -2394,7 +2394,7 @@ func cmdRevPatchList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: patches list <revision_id>")
 	}
-	patches, err := c.sdk.ListPatches(c.ctx(), revID)
+	patches, err := c.sdk.ListPatches(c.ctx(), revID, nil)
 	if err != nil {
 		return err
 	}
@@ -2683,7 +2683,7 @@ func cmdPatchList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: patches list <program_id>")
 	}
-	sets, err := c.sdk.ListProgramPatchSets(c.ctx(), progID)
+	sets, err := c.sdk.ListProgramPatchSets(c.ctx(), progID, nil)
 	if err != nil {
 		return err
 	}
@@ -2884,7 +2884,7 @@ func cmdStationRuns(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: stations runs <station_id>")
 	}
-	runs, err := c.sdk.ListStationRuns(c.ctx(), id)
+	runs, err := c.sdk.ListStationRuns(c.ctx(), id, nil)
 	if err != nil {
 		return err
 	}
@@ -2901,7 +2901,7 @@ func cmdDeviceList(c *client, args []string) error {
 	if productID == "" && len(args) > 0 {
 		productID = args[0]
 	}
-	devices, err := c.sdk.ListDevices(c.ctx(), productID)
+	devices, err := c.sdk.ListDevices(c.ctx(), productID, nil)
 	if err != nil {
 		return err
 	}
@@ -3450,7 +3450,7 @@ func cmdAuditLogs(c *client, args []string) error {
 // --- IAM: Members ---
 
 func cmdPeopleList(c *client) error {
-	people, err := c.sdk.ListPeople(c.ctx())
+	people, err := c.sdk.ListPeople(c.ctx(), nil)
 	if err != nil {
 		return err
 	}
@@ -3530,7 +3530,7 @@ func cmdBindingList(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: bindings list <person_id>")
 	}
-	bindings, err := c.sdk.ListPersonBindings(c.ctx(), pid)
+	bindings, err := c.sdk.ListPersonBindings(c.ctx(), pid, nil)
 	if err != nil {
 		return err
 	}
@@ -3608,7 +3608,7 @@ func cmdResourceBindings(c *client, args []string) error {
 	if err != nil {
 		return fmt.Errorf("usage: bindings resource <resource_type> <resource_id>")
 	}
-	bindings, err := c.sdk.ListResourceBindings(c.ctx(), resType, resID)
+	bindings, err := c.sdk.ListResourceBindings(c.ctx(), resType, resID, nil)
 	if err != nil {
 		return err
 	}
@@ -3635,7 +3635,7 @@ func cmdResourceBindings(c *client, args []string) error {
 // --- IAM: Invite Links ---
 
 func cmdInviteLinkList(c *client) error {
-	links, err := c.sdk.ListInviteLinks(c.ctx())
+	links, err := c.sdk.ListInviteLinks(c.ctx(), nil)
 	if err != nil {
 		return err
 	}
@@ -3740,7 +3740,7 @@ func cmdAccessAudit(c *client, args []string) error {
 			limit, _ = strconv.Atoi(parts[1])
 		}
 	}
-	entries, err := c.sdk.ListAccessAudit(c.ctx(), filters, limit)
+	entries, err := c.sdk.ListAccessAudit(c.ctx(), filters, &anandfactory.ListOptions{Limit: limit})
 	if err != nil {
 		return err
 	}
