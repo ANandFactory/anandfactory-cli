@@ -329,23 +329,6 @@ func dispatch(c *client, cmd string, args []string) error {
 			return fmt.Errorf("unknown subcommand: bindings %s", args[0])
 		}
 
-	case "custom-roles", "cr":
-		if len(args) == 0 {
-			return cmdCustomRoleList(c)
-		}
-		switch args[0] {
-		case "list", "ls":
-			return cmdCustomRoleList(c)
-		case "create":
-			return cmdCustomRoleCreate(c, args[1:])
-		case "update":
-			return cmdCustomRoleUpdate(c, args[1:])
-		case "delete", "rm":
-			return cmdCustomRoleDelete(c, args[1:])
-		default:
-			return fmt.Errorf("unknown subcommand: custom-roles %s", args[0])
-		}
-
 	case "invites":
 		if len(args) == 0 {
 			return cmdInviteLinkList(c)
@@ -3728,88 +3711,6 @@ func cmdResourceBindings(c *client, args []string) error {
 		rows = append(rows, []string{b.MemberID[:8], b.RoleID, b.Source})
 	}
 	c.printTable([]string{"MEMBER ID", "ROLE", "SOURCE"}, rows)
-	return nil
-}
-
-// --- IAM: Custom Roles ---
-
-func cmdCustomRoleList(c *client) error {
-	roles, err := c.sdk.ListCustomRoles(c.ctx())
-	if err != nil {
-		return err
-	}
-	if c.jsonOutput {
-		c.printAnyResult(roles)
-		return nil
-	}
-	if len(roles) == 0 {
-		fmt.Println("No custom roles.")
-		return nil
-	}
-	var rows [][]string
-	for _, r := range roles {
-		caps := strings.Join(r.Capabilities, ", ")
-		rows = append(rows, []string{r.ID[:8], r.Name, caps})
-	}
-	c.printTable([]string{"ID", "NAME", "CAPABILITIES"}, rows)
-	return nil
-}
-
-func cmdCustomRoleCreate(c *client, args []string) error {
-	name, err := needArg(args, 0, "role name")
-	if err != nil {
-		return fmt.Errorf("usage: custom-roles create <name> <cap1,cap2,...>")
-	}
-	capsStr, err := needArg(args, 1, "capabilities")
-	if err != nil {
-		return fmt.Errorf("usage: custom-roles create <name> <cap1,cap2,...>")
-	}
-	caps := strings.Split(capsStr, ",")
-	role, err := c.sdk.CreateCustomRole(c.ctx(), name, caps)
-	if err != nil {
-		return err
-	}
-	c.printAnyResult(role)
-	return nil
-}
-
-func cmdCustomRoleUpdate(c *client, args []string) error {
-	id, err := needArg(args, 0, "role ID")
-	if err != nil {
-		return fmt.Errorf("usage: custom-roles update <role_id> [name=<val>] [capabilities=<cap1,cap2>]")
-	}
-	updates := map[string]any{}
-	for _, a := range args[1:] {
-		parts := strings.SplitN(a, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		if parts[0] == "capabilities" {
-			updates["capabilities"] = strings.Split(parts[1], ",")
-		} else {
-			updates[parts[0]] = parts[1]
-		}
-	}
-	if len(updates) == 0 {
-		return fmt.Errorf("no updates specified (name=, capabilities=)")
-	}
-	role, err := c.sdk.UpdateCustomRole(c.ctx(), id, updates)
-	if err != nil {
-		return err
-	}
-	c.printAnyResult(role)
-	return nil
-}
-
-func cmdCustomRoleDelete(c *client, args []string) error {
-	id, err := needArg(args, 0, "role ID")
-	if err != nil {
-		return fmt.Errorf("usage: custom-roles delete <role_id>")
-	}
-	if err := c.sdk.DeleteCustomRole(c.ctx(), id); err != nil {
-		return err
-	}
-	fmt.Println("Custom role deleted.")
 	return nil
 }
 

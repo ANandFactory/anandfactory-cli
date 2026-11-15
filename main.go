@@ -225,11 +225,6 @@ Commands:
   bindings remove <mid> <type> <id>       Remove access binding
   bindings resource <type> <id>           List who has access to a resource
 
-  custom-roles list                    List custom roles
-  custom-roles create <name> <caps>    Create custom role (caps: cap1,cap2,...)
-  custom-roles update <id> [name=] [capabilities=]  Update custom role
-  custom-roles delete <id>             Delete custom role
-
   invites list                         List invite links
   invites create <name> <bindings> [max_uses] [ttl_hours]  Create invite link
   invites delete <id>                  Delete invite link
