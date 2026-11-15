@@ -729,6 +729,9 @@
   p { margin-bottom: 12px; }
   ul, ol { margin: 8px 0 12px 24px; }
   li { margin-bottom: 6px; }
+  .serial-copy { position: relative; }
+  .serial-copy:hover { color: var(--accent, #cc0000); }
+  .serial-copy[data-copied="1"]::after { content: "Copied!"; position: absolute; left: 0; top: -1.6em; font-size: 0.7rem; color: #fff; background: #333; padding: 1px 6px; border-radius: 3px; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -925,7 +928,7 @@ function exportJSON() {
 }
 
 function renderUUTInfo(h) {
-  var serialVal = h.serialNumber ? '<a href="/device/' + encodeURIComponent(h.serialNumber) + '" target="_blank" style="color:inherit;text-decoration:underline;text-underline-offset:2px">' + esc(h.serialNumber) + '</a>' : '';
+  var serialVal = h.serialNumber ? '<span class="serial-copy" onclick="navigator.clipboard.writeText(\'' + esc(h.serialNumber).replace(/'/g,'\\&#39;') + '\');var t=this;t.dataset.copied=1;setTimeout(function(){t.dataset.copied=0},1200)" style="cursor:pointer" title="Click to copy">' + esc(h.serialNumber) + '</span> <a href="/device/' + encodeURIComponent(h.serialNumber) + '" target="_blank" title="Open device page" style="color:#888;text-decoration:none;font-size:0.85em;vertical-align:middle">&#x1F517;</a>' : '';
   var left = [
     ['Serial number', serialVal, true], ['Part number', h.partNumber],
     ['Revision', h.revision], ['Product name', h.productName],
