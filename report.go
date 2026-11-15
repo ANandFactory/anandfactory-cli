@@ -72,6 +72,7 @@ type afStep struct {
 	Children      []afStep        `json:"children,omitempty"`
 	Measurements  []afMeasurement `json:"measurements,omitempty"`
 	StringValues  []afStringValue `json:"stringValues,omitempty"`
+	Attachments   []attachment    `json:"attachments,omitempty"`
 }
 
 type afMeasurement struct {
@@ -134,17 +135,24 @@ type fctResults struct {
 }
 
 type testResult struct {
-	TestID     string            `json:"test_id"`
-	Verdict    string            `json:"verdict"`
-	Measured   any               `json:"measured"`
-	LowerLimit any               `json:"lower_limit"`
-	UpperLimit any               `json:"upper_limit"`
-	Units      string            `json:"units"`
-	Comparator string            `json:"comparator,omitempty"`
-	DurationMs int               `json:"duration_ms"`
-	Detail     string            `json:"detail"`
-	Group      string            `json:"group"`
-	Transcript *transcriptResult `json:"transcript,omitempty"`
+	TestID      string            `json:"test_id"`
+	Verdict     string            `json:"verdict"`
+	Measured    any               `json:"measured"`
+	LowerLimit  any               `json:"lower_limit"`
+	UpperLimit  any               `json:"upper_limit"`
+	Units       string            `json:"units"`
+	Comparator  string            `json:"comparator,omitempty"`
+	DurationMs  int               `json:"duration_ms"`
+	Detail      string            `json:"detail"`
+	Group       string            `json:"group"`
+	Transcript  *transcriptResult `json:"transcript,omitempty"`
+	Attachments []attachment       `json:"attachments,omitempty"`
+}
+
+type attachment struct {
+	Type string `json:"type"`
+	Name string `json:"name,omitempty"`
+	Data string `json:"data"`
 }
 
 type transcriptResult struct {
@@ -563,6 +571,10 @@ func rptBuildSteps(fct *fctResults, baseTime time.Time) []afStep {
 					Status:   kwStatus,
 				})
 			}
+		}
+
+		if len(test.Attachments) > 0 {
+			step.Attachments = test.Attachments
 		}
 
 		g := groups[gName]
