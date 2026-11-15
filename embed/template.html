@@ -701,6 +701,38 @@
     height: 32px;
     margin: 4px 0;
   }
+  .attachment pre {
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    background: #f0f0f0;
+    border: 1px solid #ddd;
+    padding: 6px 8px;
+    margin: 4px 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 300px;
+    overflow-y: auto;
+  }
+  .att-evidence { margin: 2px 0; }
+  .att-evidence summary {
+    cursor: pointer;
+    font-size: 11px;
+    color: #666;
+    padding: 2px 0;
+    user-select: none;
+  }
+  .att-evidence summary:hover { color: #333; }
+  .att-evidence[open] summary { margin-bottom: 4px; }
+  .att-image-pair {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .att-image-pair .attachment {
+    flex: 1;
+    min-width: 200px;
+  }
 
   /* Menu popup */
   .menu-popup {
@@ -1063,21 +1095,51 @@ function renderMeasTable(measurements, indent) {
   return html;
 }
 
-function renderAttachments(attachments, indent) {
+function renderAttachments(attachments, indent, stepStatus) {
   if (!attachments || !attachments.length) return '';
-  var html = '<div style="padding-left:' + indent + 'px;padding-right:8px;padding-bottom:4px;">';
+  var isFailed = stepStatus === 'Failed';
+  var images = [];
+  var others = [];
   for (var i = 0; i < attachments.length; i++) {
     var a = attachments[i];
-    html += '<div class="attachment">';
-    if (a.label) html += '<div class="att-label">' + esc(a.label) + '</div>';
-    if (a.type === 'image' && a.dataUri) {
-      html += '<img src="' + a.dataUri + '" alt="' + esc(a.label || 'attachment') + '">';
-    } else if (a.type === 'audio' && a.dataUri) {
-      html += '<audio controls src="' + a.dataUri + '"></audio>';
-    } else if (a.type === 'html' && a.html) {
-      html += '<div style="font-size:12px;line-height:1.4;">' + a.html + '</div>';
-    }
-    html += '</div>';
+    var mime = a.type || '';
+    if (mime === 'image' || mime.indexOf('image/') === 0) images.push(a);
+    else others.push(a);
+  }
+  var inner = '';
+  if (images.length >= 2) {
+    inner += '<div class="att-image-pair">';
+    for (var i = 0; i < images.length; i++) inner += renderOneAttachment(images[i]);
+    inner += '</div>';
+  } else {
+    for (var i = 0; i < images.length; i++) inner += renderOneAttachment(images[i]);
+  }
+  for (var i = 0; i < others.length; i++) inner += renderOneAttachment(others[i]);
+  var label = attachments.length + ' attachment' + (attachments.length > 1 ? 's' : '');
+  var html = '<div style="padding-left:' + indent + 'px;padding-right:8px;padding-bottom:4px;">' +
+    '<details class="att-evidence"' + (isFailed ? ' open' : '') + '>' +
+    '<summary>' + label + '</summary>' + inner + '</details></div>';
+  return html;
+}
+
+function renderOneAttachment(a) {
+  var mime = a.type || '';
+  var label = a.label || a.name || '';
+  var src = a.dataUri || '';
+  if (!src && a.data) {
+    if (mime.indexOf('text/') === 0) src = '';
+    else src = 'data:' + mime + ';base64,' + a.data;
+  }
+  var html = '<div class="attachment">';
+  if (label) html += '<div class="att-label">' + esc(label) + '</div>';
+  if (mime === 'image' || mime.indexOf('image/') === 0) {
+    html += '<img src="' + (src || a.dataUri || '') + '" alt="' + esc(label || 'attachment') + '">';
+  } else if (mime === 'audio' || mime.indexOf('audio/') === 0) {
+    html += '<audio controls src="' + src + '"></audio>';
+  } else if (mime.indexOf('text/') === 0) {
+    html += '<pre>' + esc(a.data || '') + '</pre>';
+  } else if (mime === 'html' && a.html) {
+    html += '<div style="font-size:12px;line-height:1.4;">' + a.html + '</div>';
   }
   html += '</div>';
   return html;
@@ -1155,7 +1217,7 @@ function renderStep(step, depth) {
   }
   if (step.measurements) html += renderMeasTable(step.measurements, tableIndent);
   if (step.stringValues) html += renderStringTable(step.stringValues, tableIndent);
-  if (step.attachments) html += renderAttachments(step.attachments, tableIndent);
+  if (step.attachments) html += renderAttachments(step.attachments, tableIndent, step.status);
 
   if (step.children) {
     for (var i = 0; i < step.children.length; i++) {
@@ -1187,7 +1249,7 @@ function renderStepGroups(groups) {
     for (var s = 0; s < steps.length; s++) {
       html += renderStep(steps[s], 0);
     }
-    if (group.attachments) html += renderAttachments(group.attachments, 20);
+    if (group.attachments) html += renderAttachments(group.attachments, 20, hasFail ? 'Failed' : 'Passed');
     html += '</div>';
   }
   html += '</div>';
