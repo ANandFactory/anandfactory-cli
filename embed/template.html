@@ -1347,9 +1347,9 @@ var SAMPLE_DATA = {
     operator: 'Janis', executionTime: '160.895 seconds (02 m 41 s)',
     testOperation: 'PCBA (demo) (code:1100)', errorCode: '0'
   },
-  stationData: { 'Station Name': 'af-demo-01', 'Location': 'HQ', 'Purpose': 'demo' },
+  stationData: { 'Station Name': 'af-demo-01', 'Location': 'Shenzhen Factory Floor 2', 'Purpose': 'System Test', 'Operator': 'test-engineer-01' },
   subunits: [{ type: 'NeuronID', partNumber: 'OLC-140-C', serialNumber: '05024AE38100', revision: '8' }],
-  miscInfo: { 'Batch number': 'BATCH-2021-09-19', 'Fixture ID': 'FIX-A03' },
+  miscInfo: { 'Batch number': 'BATCH-2021-09-19', 'Fixture ID': 'FIX-A03', 'Firmware': 'v2.10.1' },
   sequenceFile: {
     path: 'C:\\TestStand\\OLC 140 Control Board\\Seq\\OLC 140 Control Board v1.6.seq',
     version: '1.6.0.0'
@@ -1375,6 +1375,9 @@ var SAMPLE_DATA = {
               name: 'Apply UUT SP - Verify Signal Level', type: 'ET_NLT', stepTime: '0.5086853', status: 'Passed',
               measurements: [
                 { value: '1.91577795544413', lowLimit: '1.8', highLimit: '2.1', units: 'volt rms', compType: 'GELE' }
+              ],
+              attachments: [
+                { type: 'text/plain', name: 'signal_analysis.txt', data: 'Peak amplitude: 2.71V\nRMS: 1.916V (within 1.8-2.1V)\nTHD: 0.03%\nSNR: 72.4 dB\nFrequency: 1000.02 Hz' }
               ]
             },
             {
@@ -1397,7 +1400,10 @@ var SAMPLE_DATA = {
           children: [
             {
               name: 'DALI Forward Current', type: 'ET_NLT', stepTime: '2.4510223', status: 'Failed',
-              measurements: [{ value: '350.892', lowLimit: '100', highLimit: '300', units: 'mA', compType: 'GELE', status: 'Failed' }]
+              measurements: [{ value: '350.892', lowLimit: '100', highLimit: '300', units: 'mA', compType: 'GELE', status: 'Failed' }],
+              attachments: [
+                { type: 'text/plain', name: 'error_log.txt', data: 'DALI bus overcurrent detected at T+2.45s\nMeasured: 350.892 mA (limit: 100-300 mA)\nPossible cause: short circuit on DALI output driver\nRecommendation: inspect Q3 solder joints' }
+              ]
             },
             {
               name: 'DALI Response Time', type: 'ET_NLT', stepTime: '5.1023881', status: 'Passed',
@@ -1405,7 +1411,10 @@ var SAMPLE_DATA = {
             },
             {
               name: 'DALI Address Verify', type: 'ET_MSVT', stepTime: '1.0301445', status: 'Failed',
-              stringValues: [{ name: 'AddressMatch', status: 'Failed', value: 'NO_RESPONSE', limit: 'OK', compType: 'EQ' }]
+              stringValues: [{ name: 'AddressMatch', status: 'Failed', value: 'NO_RESPONSE', limit: 'OK', compType: 'EQ' }],
+              attachments: [
+                { type: 'text/plain', name: 'bus_trace.txt', data: 'TX: 0xFF 0x90 (INITIALISE)\nRX: <timeout 100ms>\nTX: 0xFF 0xA5 (RANDOMISE)\nRX: <timeout 100ms>\nDiagnosis: No device responding on DALI bus' }
+              ]
             },
             {
               name: 'DALI Bus Voltage', type: 'ET_NLT', stepTime: '0.5102334', status: 'Done',
