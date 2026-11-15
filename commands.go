@@ -287,6 +287,86 @@ func dispatch(c *client, cmd string, args []string) error {
 	case "verify":
 		return cmdVerify(c, args)
 
+	case "members":
+		if len(args) == 0 {
+			return cmdMemberList(c)
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdMemberList(c)
+		case "create":
+			return cmdMemberCreate(c, args[1:])
+		case "get":
+			return cmdMemberGet(c, args[1:])
+		case "update":
+			return cmdMemberUpdate(c, args[1:])
+		case "deactivate":
+			return cmdMemberDeactivate(c, args[1:])
+		case "tokens":
+			return cmdMemberTokens(c, args[1:])
+		case "create-token":
+			return cmdMemberTokenCreate(c, args[1:])
+		case "revoke-token":
+			return cmdMemberTokenRevoke(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: members %s", args[0])
+		}
+
+	case "bindings":
+		if len(args) == 0 {
+			return fmt.Errorf("subcommand required: list, create, remove, resource")
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdBindingList(c, args[1:])
+		case "create", "grant":
+			return cmdBindingCreate(c, args[1:])
+		case "remove", "revoke":
+			return cmdBindingRemove(c, args[1:])
+		case "resource":
+			return cmdResourceBindings(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: bindings %s", args[0])
+		}
+
+	case "custom-roles", "cr":
+		if len(args) == 0 {
+			return cmdCustomRoleList(c)
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdCustomRoleList(c)
+		case "create":
+			return cmdCustomRoleCreate(c, args[1:])
+		case "update":
+			return cmdCustomRoleUpdate(c, args[1:])
+		case "delete", "rm":
+			return cmdCustomRoleDelete(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: custom-roles %s", args[0])
+		}
+
+	case "invites":
+		if len(args) == 0 {
+			return cmdInviteLinkList(c)
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdInviteLinkList(c)
+		case "create":
+			return cmdInviteLinkCreate(c, args[1:])
+		case "delete", "rm":
+			return cmdInviteLinkDelete(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: invites %s", args[0])
+		}
+
+	case "access-audit":
+		return cmdAccessAudit(c, args)
+
+	case "capabilities":
+		return cmdSystemCapabilities(c)
+
 	case "patches":
 		if len(args) == 0 {
 			return fmt.Errorf("subcommand required: list, create, show, upload, comment, link-run, submit, apply, reject, resubmit")
@@ -3389,6 +3469,510 @@ func cmdAuditLogs(c *client, args []string) error {
 	}
 	c.printTable([]string{"TIME", "ACTION", "ACTOR", "IP"}, rows)
 	fmt.Fprintf(os.Stderr, "\n%d log(s). Use --json for full detail.\n", len(logs))
+	return nil
+}
+
+// --- IAM: Members ---
+
+func cmdMemberList(c *client) error {
+	members, err := c.sdk.ListMembers(c.ctx())
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(members)
+		return nil
+	}
+	if len(members) == 0 {
+		fmt.Println("No members.")
+		return nil
+	}
+	var rows [][]string
+	for _, m := range members {
+		verified := "no"
+		if m.Verified {
+			verified = "yes"
+		}
+		rows = append(rows, []string{m.ID[:8], m.Name, m.Email, m.Status, verified})
+	}
+	c.printTable([]string{"ID", "NAME", "EMAIL", "STATUS", "VERIFIED"}, rows)
+	return nil
+}
+
+func cmdMemberCreate(c *client, args []string) error {
+	name, err := needArg(args, 0, "name")
+	if err != nil {
+		return fmt.Errorf("usage: members create <name> [email]")
+	}
+	email := ""
+	if len(args) > 1 {
+		email = args[1]
+	}
+	member, err := c.sdk.CreateMember(c.ctx(), email, name)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(member)
+	return nil
+}
+
+func cmdMemberGet(c *client, args []string) error {
+	id, err := needArg(args, 0, "member ID")
+	if err != nil {
+		return fmt.Errorf("usage: members get <member_id>")
+	}
+	detail, err := c.sdk.GetMember(c.ctx(), id)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(detail)
+	return nil
+}
+
+func cmdMemberUpdate(c *client, args []string) error {
+	id, err := needArg(args, 0, "member ID")
+	if err != nil {
+		return fmt.Errorf("usage: members update <member_id> [name=<val>] [email=<val>]")
+	}
+	updates := map[string]any{}
+	for _, a := range args[1:] {
+		parts := strings.SplitN(a, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		updates[parts[0]] = parts[1]
+	}
+	if len(updates) == 0 {
+		return fmt.Errorf("no updates specified (name=, email=)")
+	}
+	member, err := c.sdk.UpdateMember(c.ctx(), id, updates)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(member)
+	return nil
+}
+
+func cmdMemberDeactivate(c *client, args []string) error {
+	id, err := needArg(args, 0, "member ID")
+	if err != nil {
+		return fmt.Errorf("usage: members deactivate <member_id>")
+	}
+	if err := c.sdk.DeactivateMember(c.ctx(), id); err != nil {
+		return err
+	}
+	fmt.Println("Member deactivated.")
+	return nil
+}
+
+func cmdMemberTokens(c *client, args []string) error {
+	mid, err := needArg(args, 0, "member ID")
+	if err != nil {
+		return fmt.Errorf("usage: members tokens <member_id>")
+	}
+	tokens, err := c.sdk.ListMemberTokens(c.ctx(), mid)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(tokens)
+		return nil
+	}
+	if len(tokens) == 0 {
+		fmt.Println("No tokens.")
+		return nil
+	}
+	var rows [][]string
+	for _, t := range tokens {
+		lastUsed := "-"
+		if t.LastUsedAt != nil {
+			lastUsed = t.LastUsedAt.Format("2006-01-02 15:04")
+		}
+		rows = append(rows, []string{t.ID[:8], t.DeviceLabel, lastUsed, t.CreatedAt.Format("2006-01-02")})
+	}
+	c.printTable([]string{"ID", "DEVICE", "LAST USED", "CREATED"}, rows)
+	return nil
+}
+
+func cmdMemberTokenCreate(c *client, args []string) error {
+	mid, err := needArg(args, 0, "member ID")
+	if err != nil {
+		return fmt.Errorf("usage: members create-token <member_id> [device_label]")
+	}
+	label := ""
+	if len(args) > 1 {
+		label = args[1]
+	}
+	result, err := c.sdk.CreateMemberToken(c.ctx(), mid, label)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(result)
+		return nil
+	}
+	fmt.Printf("Token ID:    %s\n", result.Token.ID)
+	fmt.Printf("Raw token:   %s\n", result.RawToken)
+	fmt.Printf("Device:      %s\n", result.Token.DeviceLabel)
+	fmt.Fprintf(os.Stderr, "\nSave the raw token now — it won't be shown again.\n")
+	return nil
+}
+
+func cmdMemberTokenRevoke(c *client, args []string) error {
+	tid, err := needArg(args, 0, "token ID")
+	if err != nil {
+		return fmt.Errorf("usage: members revoke-token <token_id>")
+	}
+	if err := c.sdk.RevokeMemberToken(c.ctx(), tid); err != nil {
+		return err
+	}
+	fmt.Println("Token revoked.")
+	return nil
+}
+
+// --- IAM: Bindings ---
+
+func cmdBindingList(c *client, args []string) error {
+	mid, err := needArg(args, 0, "member ID")
+	if err != nil {
+		return fmt.Errorf("usage: bindings list <member_id>")
+	}
+	bindings, err := c.sdk.ListMemberBindings(c.ctx(), mid)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(bindings)
+		return nil
+	}
+	if len(bindings) == 0 {
+		fmt.Println("No bindings.")
+		return nil
+	}
+	var rows [][]string
+	for _, b := range bindings {
+		rows = append(rows, []string{b.RoleID, b.ResourceType, b.ResourceID[:8], b.Source})
+	}
+	c.printTable([]string{"ROLE", "RESOURCE TYPE", "RESOURCE ID", "SOURCE"}, rows)
+	return nil
+}
+
+func cmdBindingCreate(c *client, args []string) error {
+	mid, err := needArg(args, 0, "member ID")
+	if err != nil {
+		return fmt.Errorf("usage: bindings create <member_id> <role_id> <resource_type> <resource_id>")
+	}
+	roleID, err := needArg(args, 1, "role ID")
+	if err != nil {
+		return fmt.Errorf("usage: bindings create <member_id> <role_id> <resource_type> <resource_id>")
+	}
+	resType, err := needArg(args, 2, "resource type")
+	if err != nil {
+		return fmt.Errorf("usage: bindings create <member_id> <role_id> <resource_type> <resource_id>")
+	}
+	resID, err := needArg(args, 3, "resource ID")
+	if err != nil {
+		return fmt.Errorf("usage: bindings create <member_id> <role_id> <resource_type> <resource_id>")
+	}
+	binding, err := c.sdk.CreateMemberBinding(c.ctx(), mid, roleID, resType, resID)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(binding)
+	return nil
+}
+
+func cmdBindingRemove(c *client, args []string) error {
+	mid, err := needArg(args, 0, "member ID")
+	if err != nil {
+		return fmt.Errorf("usage: bindings remove <member_id> <resource_type> <resource_id>")
+	}
+	resType, err := needArg(args, 1, "resource type")
+	if err != nil {
+		return fmt.Errorf("usage: bindings remove <member_id> <resource_type> <resource_id>")
+	}
+	resID, err := needArg(args, 2, "resource ID")
+	if err != nil {
+		return fmt.Errorf("usage: bindings remove <member_id> <resource_type> <resource_id>")
+	}
+	if err := c.sdk.RemoveMemberBinding(c.ctx(), mid, resType, resID); err != nil {
+		return err
+	}
+	fmt.Println("Binding removed.")
+	return nil
+}
+
+func cmdResourceBindings(c *client, args []string) error {
+	resType, err := needArg(args, 0, "resource type")
+	if err != nil {
+		return fmt.Errorf("usage: bindings resource <resource_type> <resource_id>")
+	}
+	resID, err := needArg(args, 1, "resource ID")
+	if err != nil {
+		return fmt.Errorf("usage: bindings resource <resource_type> <resource_id>")
+	}
+	bindings, err := c.sdk.ListResourceBindings(c.ctx(), resType, resID)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(bindings)
+		return nil
+	}
+	if len(bindings) == 0 {
+		fmt.Println("No bindings.")
+		return nil
+	}
+	var rows [][]string
+	for _, b := range bindings {
+		rows = append(rows, []string{b.MemberID[:8], b.RoleID, b.Source})
+	}
+	c.printTable([]string{"MEMBER ID", "ROLE", "SOURCE"}, rows)
+	return nil
+}
+
+// --- IAM: Custom Roles ---
+
+func cmdCustomRoleList(c *client) error {
+	roles, err := c.sdk.ListCustomRoles(c.ctx())
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(roles)
+		return nil
+	}
+	if len(roles) == 0 {
+		fmt.Println("No custom roles.")
+		return nil
+	}
+	var rows [][]string
+	for _, r := range roles {
+		caps := strings.Join(r.Capabilities, ", ")
+		rows = append(rows, []string{r.ID[:8], r.Name, caps})
+	}
+	c.printTable([]string{"ID", "NAME", "CAPABILITIES"}, rows)
+	return nil
+}
+
+func cmdCustomRoleCreate(c *client, args []string) error {
+	name, err := needArg(args, 0, "role name")
+	if err != nil {
+		return fmt.Errorf("usage: custom-roles create <name> <cap1,cap2,...>")
+	}
+	capsStr, err := needArg(args, 1, "capabilities")
+	if err != nil {
+		return fmt.Errorf("usage: custom-roles create <name> <cap1,cap2,...>")
+	}
+	caps := strings.Split(capsStr, ",")
+	role, err := c.sdk.CreateCustomRole(c.ctx(), name, caps)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(role)
+	return nil
+}
+
+func cmdCustomRoleUpdate(c *client, args []string) error {
+	id, err := needArg(args, 0, "role ID")
+	if err != nil {
+		return fmt.Errorf("usage: custom-roles update <role_id> [name=<val>] [capabilities=<cap1,cap2>]")
+	}
+	updates := map[string]any{}
+	for _, a := range args[1:] {
+		parts := strings.SplitN(a, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		if parts[0] == "capabilities" {
+			updates["capabilities"] = strings.Split(parts[1], ",")
+		} else {
+			updates[parts[0]] = parts[1]
+		}
+	}
+	if len(updates) == 0 {
+		return fmt.Errorf("no updates specified (name=, capabilities=)")
+	}
+	role, err := c.sdk.UpdateCustomRole(c.ctx(), id, updates)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(role)
+	return nil
+}
+
+func cmdCustomRoleDelete(c *client, args []string) error {
+	id, err := needArg(args, 0, "role ID")
+	if err != nil {
+		return fmt.Errorf("usage: custom-roles delete <role_id>")
+	}
+	if err := c.sdk.DeleteCustomRole(c.ctx(), id); err != nil {
+		return err
+	}
+	fmt.Println("Custom role deleted.")
+	return nil
+}
+
+// --- IAM: Invite Links ---
+
+func cmdInviteLinkList(c *client) error {
+	links, err := c.sdk.ListInviteLinks(c.ctx())
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(links)
+		return nil
+	}
+	if len(links) == 0 {
+		fmt.Println("No invite links.")
+		return nil
+	}
+	var rows [][]string
+	for _, l := range links {
+		expires := "never"
+		if l.ExpiresAt != nil {
+			expires = l.ExpiresAt.Format("2006-01-02")
+		}
+		rows = append(rows, []string{l.ID[:8], l.Name, fmt.Sprintf("%d/%d", l.UseCount, l.MaxUses), expires})
+	}
+	c.printTable([]string{"ID", "NAME", "USES", "EXPIRES"}, rows)
+	return nil
+}
+
+func cmdInviteLinkCreate(c *client, args []string) error {
+	name, err := needArg(args, 0, "link name")
+	if err != nil {
+		return fmt.Errorf("usage: invites create <name> <bindings> [max_uses] [ttl_hours]\n  bindings: role_id:resource_type:resource_id[,...]")
+	}
+	bindingsStr, err := needArg(args, 1, "bindings")
+	if err != nil {
+		return fmt.Errorf("usage: invites create <name> <bindings> [max_uses] [ttl_hours]")
+	}
+	var bindings []anandfactory.InviteLinkBinding
+	for _, b := range strings.Split(bindingsStr, ",") {
+		parts := strings.SplitN(b, ":", 3)
+		if len(parts) != 3 {
+			return fmt.Errorf("invalid binding format: %s (expected role_id:resource_type:resource_id)", b)
+		}
+		bindings = append(bindings, anandfactory.InviteLinkBinding{
+			RoleID:       parts[0],
+			ResourceType: parts[1],
+			ResourceID:   parts[2],
+		})
+	}
+
+	maxUses := 0
+	ttlHours := 0
+	if len(args) > 2 {
+		maxUses, _ = strconv.Atoi(args[2])
+	}
+	if len(args) > 3 {
+		ttlHours, _ = strconv.Atoi(args[3])
+	}
+
+	result, err := c.sdk.CreateInviteLink(c.ctx(), name, bindings, maxUses, ttlHours)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(result)
+		return nil
+	}
+	fmt.Printf("Link ID:     %s\n", result.Link.ID)
+	fmt.Printf("Invite URL:  %s\n", result.InviteURL)
+	fmt.Printf("Raw token:   %s\n", result.RawToken)
+	fmt.Fprintf(os.Stderr, "\nShare the invite URL with the person you want to grant access to.\n")
+	return nil
+}
+
+func cmdInviteLinkDelete(c *client, args []string) error {
+	id, err := needArg(args, 0, "link ID")
+	if err != nil {
+		return fmt.Errorf("usage: invites delete <link_id>")
+	}
+	if err := c.sdk.DeleteInviteLink(c.ctx(), id); err != nil {
+		return err
+	}
+	fmt.Println("Invite link deleted.")
+	return nil
+}
+
+// --- IAM: Access Audit ---
+
+func cmdAccessAudit(c *client, args []string) error {
+	filters := map[string]string{}
+	limit := 50
+	for _, a := range args {
+		parts := strings.SplitN(a, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		switch parts[0] {
+		case "member":
+			filters["member_id"] = parts[1]
+		case "resource_type":
+			filters["resource_type"] = parts[1]
+		case "resource_id":
+			filters["resource_id"] = parts[1]
+		case "action":
+			filters["action"] = parts[1]
+		case "limit":
+			limit, _ = strconv.Atoi(parts[1])
+		}
+	}
+	entries, err := c.sdk.ListAccessAudit(c.ctx(), filters, limit)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(entries)
+		return nil
+	}
+	if len(entries) == 0 {
+		fmt.Println("No audit entries.")
+		return nil
+	}
+	var rows [][]string
+	for _, e := range entries {
+		ts := e.Timestamp.Format("2006-01-02 15:04")
+		target := e.TargetMemberID
+		if len(target) > 8 {
+			target = target[:8]
+		}
+		resource := ""
+		if e.ResourceType != "" {
+			resID := e.ResourceID
+			if len(resID) > 8 {
+				resID = resID[:8]
+			}
+			resource = e.ResourceType + ":" + resID
+		}
+		rows = append(rows, []string{ts, e.Action, e.ActorName, target, resource, e.Source})
+	}
+	c.printTable([]string{"TIME", "ACTION", "ACTOR", "MEMBER", "RESOURCE", "SOURCE"}, rows)
+	return nil
+}
+
+// --- IAM: System Capabilities ---
+
+func cmdSystemCapabilities(c *client) error {
+	caps, err := c.sdk.GetSystemCapabilities(c.ctx())
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(caps)
+		return nil
+	}
+	fmt.Println("Capabilities:")
+	for _, cap := range caps.Capabilities {
+		fmt.Printf("  %s\n", cap)
+	}
+	fmt.Println("\nSystem Roles:")
+	for _, r := range caps.SystemRoles {
+		fmt.Printf("  %-20s %v\n", r.Name, r.Capabilities)
+	}
 	return nil
 }
 

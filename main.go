@@ -211,6 +211,32 @@ Commands:
   roles list                  List RBAC roles
   roles get <id>              Get role detail
 
+  members list                         List org members
+  members create <name> [email]        Create a member
+  members get <id>                     Get member detail + bindings
+  members update <id> [name=] [email=] Update a member
+  members deactivate <id>              Deactivate a member
+  members tokens <id>                  List member tokens
+  members create-token <id> [label]    Create member token (returns raw token)
+  members revoke-token <token_id>      Revoke a member token
+
+  bindings list <mid>                     List member's access bindings
+  bindings create <mid> <role> <type> <id>  Grant access binding
+  bindings remove <mid> <type> <id>       Remove access binding
+  bindings resource <type> <id>           List who has access to a resource
+
+  custom-roles list                    List custom roles
+  custom-roles create <name> <caps>    Create custom role (caps: cap1,cap2,...)
+  custom-roles update <id> [name=] [capabilities=]  Update custom role
+  custom-roles delete <id>             Delete custom role
+
+  invites list                         List invite links
+  invites create <name> <bindings> [max_uses] [ttl_hours]  Create invite link
+  invites delete <id>                  Delete invite link
+
+  access-audit [member=<id>] [action=<a>]  View access audit log
+  capabilities                         List system capabilities and roles
+
   ai invoke <provider> <model> <prompt>  Invoke AI chat model via platform proxy
   ai transcribe <provider> <program> <file>  Transcribe audio via ASR provider
   ai providers [list|create|get|update|delete]  Manage AI providers (admin)
