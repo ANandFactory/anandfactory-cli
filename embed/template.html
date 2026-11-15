@@ -925,8 +925,9 @@ function exportJSON() {
 }
 
 function renderUUTInfo(h) {
+  var serialVal = h.serialNumber ? '<a href="/#device-by-serial/' + encodeURIComponent(h.serialNumber) + '" target="_blank" style="color:inherit;text-decoration:underline;text-underline-offset:2px">' + esc(h.serialNumber) + '</a>' : '';
   var left = [
-    ['Serial number', h.serialNumber], ['Part number', h.partNumber],
+    ['Serial number', serialVal, true], ['Part number', h.partNumber],
     ['Revision', h.revision], ['Product name', h.productName],
     ['Start Date/Time', h.startDateTime], ['UTC Start Date/Time', h.utcStartDateTime]
   ];
@@ -936,7 +937,8 @@ function renderUUTInfo(h) {
   ];
   function col(pairs) {
     return pairs.map(function(p) {
-      return '<span class="label">' + esc(p[0]) + ':</span><span class="value">' + esc(p[1] || '') + '</span>';
+      var val = p[2] ? (p[1] || '') : esc(p[1] || '');
+      return '<span class="label">' + esc(p[0]) + ':</span><span class="value">' + val + '</span>';
     }).join('');
   }
   return '<div class="uut-info"><div class="uut-info-grid">' +
