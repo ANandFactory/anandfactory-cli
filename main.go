@@ -211,18 +211,14 @@ Commands:
   roles list                  List RBAC roles
   roles get <id>              Get role detail
 
-  members list                         List org members
-  members create <name> [email]        Create a member
-  members get <id>                     Get member detail + bindings
-  members update <id> [name=] [email=] Update a member
-  members deactivate <id>              Deactivate a member
-  members tokens <id>                  List member tokens
-  members create-token <id> [label]    Create member token (returns raw token)
-  members revoke-token <token_id>      Revoke a member token
+  people list                           List people (invited access tokens)
+  people get <id>                       Get person detail + bindings
+  people update <id> [name=<val>]       Update a person
+  people revoke <id>                    Revoke person's access
 
-  bindings list <mid>                     List member's access bindings
-  bindings create <mid> <role> <type> <id>  Grant access binding
-  bindings remove <mid> <type> <id>       Remove access binding
+  bindings list <pid>                     List person's access bindings
+  bindings create <pid> <role> <type> <id>  Grant access binding
+  bindings remove <pid> <type> <id>       Remove access binding
   bindings resource <type> <id>           List who has access to a resource
 
   invites list                         List invite links

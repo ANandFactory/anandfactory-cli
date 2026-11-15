@@ -287,29 +287,21 @@ func dispatch(c *client, cmd string, args []string) error {
 	case "verify":
 		return cmdVerify(c, args)
 
-	case "members":
+	case "people":
 		if len(args) == 0 {
-			return cmdMemberList(c)
+			return cmdPeopleList(c)
 		}
 		switch args[0] {
 		case "list", "ls":
-			return cmdMemberList(c)
-		case "create":
-			return cmdMemberCreate(c, args[1:])
+			return cmdPeopleList(c)
 		case "get":
-			return cmdMemberGet(c, args[1:])
+			return cmdPersonGet(c, args[1:])
 		case "update":
-			return cmdMemberUpdate(c, args[1:])
-		case "deactivate":
-			return cmdMemberDeactivate(c, args[1:])
-		case "tokens":
-			return cmdMemberTokens(c, args[1:])
-		case "create-token":
-			return cmdMemberTokenCreate(c, args[1:])
-		case "revoke-token":
-			return cmdMemberTokenRevoke(c, args[1:])
+			return cmdPersonUpdate(c, args[1:])
+		case "revoke":
+			return cmdPersonRevoke(c, args[1:])
 		default:
-			return fmt.Errorf("unknown subcommand: members %s", args[0])
+			return fmt.Errorf("unknown subcommand: people %s", args[0])
 		}
 
 	case "bindings":
@@ -3457,54 +3449,37 @@ func cmdAuditLogs(c *client, args []string) error {
 
 // --- IAM: Members ---
 
-func cmdMemberList(c *client) error {
-	members, err := c.sdk.ListMembers(c.ctx())
+func cmdPeopleList(c *client) error {
+	people, err := c.sdk.ListPeople(c.ctx())
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printAnyResult(members)
+		c.printAnyResult(people)
 		return nil
 	}
-	if len(members) == 0 {
-		fmt.Println("No members.")
+	if len(people) == 0 {
+		fmt.Println("No people.")
 		return nil
 	}
 	var rows [][]string
-	for _, m := range members {
+	for _, p := range people {
 		verified := "no"
-		if m.Verified {
+		if p.Verified {
 			verified = "yes"
 		}
-		rows = append(rows, []string{m.ID[:8], m.Name, m.Email, m.Status, verified})
+		rows = append(rows, []string{p.ID[:8], p.Name, p.Email, verified})
 	}
-	c.printTable([]string{"ID", "NAME", "EMAIL", "STATUS", "VERIFIED"}, rows)
+	c.printTable([]string{"ID", "NAME", "EMAIL", "VERIFIED"}, rows)
 	return nil
 }
 
-func cmdMemberCreate(c *client, args []string) error {
-	name, err := needArg(args, 0, "name")
+func cmdPersonGet(c *client, args []string) error {
+	id, err := needArg(args, 0, "person ID")
 	if err != nil {
-		return fmt.Errorf("usage: members create <name> [email]")
+		return fmt.Errorf("usage: people get <person_id>")
 	}
-	email := ""
-	if len(args) > 1 {
-		email = args[1]
-	}
-	member, err := c.sdk.CreateMember(c.ctx(), email, name)
-	if err != nil {
-		return err
-	}
-	c.printAnyResult(member)
-	return nil
-}
-
-func cmdMemberGet(c *client, args []string) error {
-	id, err := needArg(args, 0, "member ID")
-	if err != nil {
-		return fmt.Errorf("usage: members get <member_id>")
-	}
-	detail, err := c.sdk.GetMember(c.ctx(), id)
+	detail, err := c.sdk.GetPerson(c.ctx(), id)
 	if err != nil {
 		return err
 	}
@@ -3512,10 +3487,10 @@ func cmdMemberGet(c *client, args []string) error {
 	return nil
 }
 
-func cmdMemberUpdate(c *client, args []string) error {
-	id, err := needArg(args, 0, "member ID")
+func cmdPersonUpdate(c *client, args []string) error {
+	id, err := needArg(args, 0, "person ID")
 	if err != nil {
-		return fmt.Errorf("usage: members update <member_id> [name=<val>] [email=<val>]")
+		return fmt.Errorf("usage: people update <person_id> [name=<val>]")
 	}
 	updates := map[string]any{}
 	for _, a := range args[1:] {
@@ -3526,101 +3501,36 @@ func cmdMemberUpdate(c *client, args []string) error {
 		updates[parts[0]] = parts[1]
 	}
 	if len(updates) == 0 {
-		return fmt.Errorf("no updates specified (name=, email=)")
+		return fmt.Errorf("no updates specified (name=)")
 	}
-	member, err := c.sdk.UpdateMember(c.ctx(), id, updates)
+	person, err := c.sdk.UpdatePerson(c.ctx(), id, updates)
 	if err != nil {
 		return err
 	}
-	c.printAnyResult(member)
+	c.printAnyResult(person)
 	return nil
 }
 
-func cmdMemberDeactivate(c *client, args []string) error {
-	id, err := needArg(args, 0, "member ID")
+func cmdPersonRevoke(c *client, args []string) error {
+	id, err := needArg(args, 0, "person ID")
 	if err != nil {
-		return fmt.Errorf("usage: members deactivate <member_id>")
+		return fmt.Errorf("usage: people revoke <person_id>")
 	}
-	if err := c.sdk.DeactivateMember(c.ctx(), id); err != nil {
+	if err := c.sdk.RevokePerson(c.ctx(), id); err != nil {
 		return err
 	}
-	fmt.Println("Member deactivated.")
-	return nil
-}
-
-func cmdMemberTokens(c *client, args []string) error {
-	mid, err := needArg(args, 0, "member ID")
-	if err != nil {
-		return fmt.Errorf("usage: members tokens <member_id>")
-	}
-	tokens, err := c.sdk.ListMemberTokens(c.ctx(), mid)
-	if err != nil {
-		return err
-	}
-	if c.jsonOutput {
-		c.printAnyResult(tokens)
-		return nil
-	}
-	if len(tokens) == 0 {
-		fmt.Println("No tokens.")
-		return nil
-	}
-	var rows [][]string
-	for _, t := range tokens {
-		lastUsed := "-"
-		if t.LastUsedAt != nil {
-			lastUsed = t.LastUsedAt.Format("2006-01-02 15:04")
-		}
-		rows = append(rows, []string{t.ID[:8], t.DeviceLabel, lastUsed, t.CreatedAt.Format("2006-01-02")})
-	}
-	c.printTable([]string{"ID", "DEVICE", "LAST USED", "CREATED"}, rows)
-	return nil
-}
-
-func cmdMemberTokenCreate(c *client, args []string) error {
-	mid, err := needArg(args, 0, "member ID")
-	if err != nil {
-		return fmt.Errorf("usage: members create-token <member_id> [device_label]")
-	}
-	label := ""
-	if len(args) > 1 {
-		label = args[1]
-	}
-	result, err := c.sdk.CreateMemberToken(c.ctx(), mid, label)
-	if err != nil {
-		return err
-	}
-	if c.jsonOutput {
-		c.printAnyResult(result)
-		return nil
-	}
-	fmt.Printf("Token ID:    %s\n", result.Token.ID)
-	fmt.Printf("Raw token:   %s\n", result.RawToken)
-	fmt.Printf("Device:      %s\n", result.Token.DeviceLabel)
-	fmt.Fprintf(os.Stderr, "\nSave the raw token now — it won't be shown again.\n")
-	return nil
-}
-
-func cmdMemberTokenRevoke(c *client, args []string) error {
-	tid, err := needArg(args, 0, "token ID")
-	if err != nil {
-		return fmt.Errorf("usage: members revoke-token <token_id>")
-	}
-	if err := c.sdk.RevokeMemberToken(c.ctx(), tid); err != nil {
-		return err
-	}
-	fmt.Println("Token revoked.")
+	fmt.Println("Person access revoked.")
 	return nil
 }
 
 // --- IAM: Bindings ---
 
 func cmdBindingList(c *client, args []string) error {
-	mid, err := needArg(args, 0, "member ID")
+	pid, err := needArg(args, 0, "person ID")
 	if err != nil {
-		return fmt.Errorf("usage: bindings list <member_id>")
+		return fmt.Errorf("usage: bindings list <person_id>")
 	}
-	bindings, err := c.sdk.ListMemberBindings(c.ctx(), mid)
+	bindings, err := c.sdk.ListPersonBindings(c.ctx(), pid)
 	if err != nil {
 		return err
 	}
@@ -3634,30 +3544,34 @@ func cmdBindingList(c *client, args []string) error {
 	}
 	var rows [][]string
 	for _, b := range bindings {
-		rows = append(rows, []string{b.RoleID, b.ResourceType, b.ResourceID[:8], b.Source})
+		resID := b.ResourceID
+		if len(resID) > 8 {
+			resID = resID[:8]
+		}
+		rows = append(rows, []string{b.RoleID, b.ResourceType, resID, b.Source})
 	}
 	c.printTable([]string{"ROLE", "RESOURCE TYPE", "RESOURCE ID", "SOURCE"}, rows)
 	return nil
 }
 
 func cmdBindingCreate(c *client, args []string) error {
-	mid, err := needArg(args, 0, "member ID")
+	pid, err := needArg(args, 0, "person ID")
 	if err != nil {
-		return fmt.Errorf("usage: bindings create <member_id> <role_id> <resource_type> <resource_id>")
+		return fmt.Errorf("usage: bindings create <person_id> <role_id> <resource_type> <resource_id>")
 	}
 	roleID, err := needArg(args, 1, "role ID")
 	if err != nil {
-		return fmt.Errorf("usage: bindings create <member_id> <role_id> <resource_type> <resource_id>")
+		return fmt.Errorf("usage: bindings create <person_id> <role_id> <resource_type> <resource_id>")
 	}
 	resType, err := needArg(args, 2, "resource type")
 	if err != nil {
-		return fmt.Errorf("usage: bindings create <member_id> <role_id> <resource_type> <resource_id>")
+		return fmt.Errorf("usage: bindings create <person_id> <role_id> <resource_type> <resource_id>")
 	}
 	resID, err := needArg(args, 3, "resource ID")
 	if err != nil {
-		return fmt.Errorf("usage: bindings create <member_id> <role_id> <resource_type> <resource_id>")
+		return fmt.Errorf("usage: bindings create <person_id> <role_id> <resource_type> <resource_id>")
 	}
-	binding, err := c.sdk.CreateMemberBinding(c.ctx(), mid, roleID, resType, resID)
+	binding, err := c.sdk.CreatePersonBinding(c.ctx(), pid, roleID, resType, resID)
 	if err != nil {
 		return err
 	}
@@ -3666,19 +3580,19 @@ func cmdBindingCreate(c *client, args []string) error {
 }
 
 func cmdBindingRemove(c *client, args []string) error {
-	mid, err := needArg(args, 0, "member ID")
+	pid, err := needArg(args, 0, "person ID")
 	if err != nil {
-		return fmt.Errorf("usage: bindings remove <member_id> <resource_type> <resource_id>")
+		return fmt.Errorf("usage: bindings remove <person_id> <resource_type> <resource_id>")
 	}
 	resType, err := needArg(args, 1, "resource type")
 	if err != nil {
-		return fmt.Errorf("usage: bindings remove <member_id> <resource_type> <resource_id>")
+		return fmt.Errorf("usage: bindings remove <person_id> <resource_type> <resource_id>")
 	}
 	resID, err := needArg(args, 2, "resource ID")
 	if err != nil {
-		return fmt.Errorf("usage: bindings remove <member_id> <resource_type> <resource_id>")
+		return fmt.Errorf("usage: bindings remove <person_id> <resource_type> <resource_id>")
 	}
-	if err := c.sdk.RemoveMemberBinding(c.ctx(), mid, resType, resID); err != nil {
+	if err := c.sdk.RemovePersonBinding(c.ctx(), pid, resType, resID); err != nil {
 		return err
 	}
 	fmt.Println("Binding removed.")
@@ -3708,9 +3622,13 @@ func cmdResourceBindings(c *client, args []string) error {
 	}
 	var rows [][]string
 	for _, b := range bindings {
-		rows = append(rows, []string{b.MemberID[:8], b.RoleID, b.Source})
+		tokenID := b.AccessTokenID
+		if len(tokenID) > 8 {
+			tokenID = tokenID[:8]
+		}
+		rows = append(rows, []string{tokenID, b.RoleID, b.Source})
 	}
-	c.printTable([]string{"MEMBER ID", "ROLE", "SOURCE"}, rows)
+	c.printTable([]string{"PERSON ID", "ROLE", "SOURCE"}, rows)
 	return nil
 }
 
