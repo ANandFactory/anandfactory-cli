@@ -582,7 +582,7 @@ func rptBuildSteps(fct *fctResults, baseTime time.Time) []afStep {
 		}
 	}
 
-	var steps []afStep
+	var flatSteps []afStep
 	for _, g := range sorted {
 		hasFailure := false
 		allSkipped := true
@@ -604,7 +604,7 @@ func rptBuildSteps(fct *fctResults, baseTime time.Time) []afStep {
 		} else if allSkipped {
 			status = "Skipped"
 		}
-		steps = append(steps, afStep{
+		flatSteps = append(flatSteps, afStep{
 			Name:          g.name,
 			Type:          "SequenceCall",
 			Status:        status,
@@ -613,7 +613,80 @@ func rptBuildSteps(fct *fctResults, baseTime time.Time) []afStep {
 			Children:      g.children,
 		})
 	}
-	return steps
+	return rptNestSteps(flatSteps)
+}
+
+// rptNestSteps groups flat SequenceCalls whose names contain " > " under a
+// parent SequenceCall named by the prefix. E.g. "FCT > Setup" and "FCT > SPI"
+// become children of a parent "FCT" SequenceCall. Preserves original ordering.
+func rptNestSteps(steps []afStep) []afStep {
+	type bucket struct {
+		children []afStep
+	}
+	buckets := map[string]*bucket{}
+	emitted := map[string]bool{}
+
+	for _, s := range steps {
+		parts := strings.SplitN(s.Name, " > ", 2)
+		if len(parts) == 2 {
+			prefix := strings.TrimSpace(parts[0])
+			child := s
+			child.Name = strings.TrimSpace(parts[1])
+			if buckets[prefix] == nil {
+				buckets[prefix] = &bucket{}
+			}
+			buckets[prefix].children = append(buckets[prefix].children, child)
+		}
+	}
+
+	if len(buckets) == 0 {
+		return steps
+	}
+
+	var result []afStep
+	for _, s := range steps {
+		parts := strings.SplitN(s.Name, " > ", 2)
+		if len(parts) == 2 {
+			prefix := strings.TrimSpace(parts[0])
+			if emitted[prefix] {
+				continue
+			}
+			emitted[prefix] = true
+			b := buckets[prefix]
+			hasFailure := false
+			allSkipped := true
+			totalTime := 0.0
+			for _, c := range b.children {
+				if c.Status == "Failed" {
+					hasFailure = true
+				}
+				if c.Status != "Skipped" && c.Status != "Done" {
+					allSkipped = false
+				}
+				if t, err := rptParseFloat(c.StepTime); err == nil {
+					totalTime += t
+				}
+			}
+			status := "Passed"
+			if hasFailure {
+				status = "Failed"
+			} else if allSkipped {
+				status = "Skipped"
+			}
+			result = append(result, afStep{
+				Name:          prefix,
+				Type:          "SequenceCall",
+				Status:        status,
+				StartDateTime: b.children[0].StartDateTime,
+				StepTime:      fmt.Sprintf("%.1f", totalTime),
+				Children:      b.children,
+			})
+		} else {
+			result = append(result, s)
+		}
+	}
+
+	return result
 }
 
 type rptSchema struct {
