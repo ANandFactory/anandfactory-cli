@@ -1835,9 +1835,8 @@ func cmdRunLint(args []string) error {
 		}
 	} else {
 		if serial == "" && deviceID == "" {
-			errors = append(errors, "non-provision stage requires \"serial\" (from provisioning) or \"device_id\" (legacy)")
-		}
-		if serial == "" && deviceID != "" {
+			warnings = append(warnings, "no \"serial\" or \"device_id\" — run will be accepted but not linked to a device until provisioning")
+		} else if serial == "" && deviceID != "" {
 			warnings = append(warnings, "using legacy \"device_id\" — prefer \"serial\" from provisioning for simpler lookups")
 		}
 	}
