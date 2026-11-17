@@ -425,7 +425,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "ai":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: invoke, providers, usage, budgets")
+			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, budgets")
 		}
 		switch args[0] {
 		case "invoke":
@@ -472,6 +472,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			}
 		case "transcribe":
 			return cmdAITranscribe(c, args[1:])
+		case "calibrate":
+			return cmdAICalibrate(c, args[1:])
 		case "usage":
 			if len(args) > 1 && args[1] == "summary" {
 				return cmdAIUsageSummary(c)
@@ -3387,6 +3389,28 @@ func cmdAITranscribe(c *client, args []string) error {
 		extraFields = append(extraFields, "station_id", stationID)
 	}
 	data, err := c.uploadFile("/ai/transcribe", "file", filePath, "", extraFields...)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdAICalibrate(c *client, args []string) error {
+	if len(args) < 3 {
+		return fmt.Errorf("usage: ai calibrate <provider_id> <program_id> <image_file> [--station <id>]")
+	}
+	providerID := args[0]
+	programID := args[1]
+	filePath := args[2]
+	extraFields := []string{"provider_id", providerID, "program_id", programID}
+	for i := 3; i < len(args); i++ {
+		if args[i] == "--station" && i+1 < len(args) {
+			extraFields = append(extraFields, "station_id", args[i+1])
+			i++
+		}
+	}
+	data, err := c.uploadFile("/ai/calibrate", "file", filePath, "", extraFields...)
 	if err != nil {
 		return err
 	}
