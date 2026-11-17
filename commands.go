@@ -3421,49 +3421,54 @@ func cmdAICalibrate(c *client, args []string) error {
 // --- Audit Logs ---
 
 func cmdAuditLogs(c *client, args []string) error {
-	path := "/audit-logs?limit=50"
+	filters := &anandfactory.AuditLogFilters{Limit: 50}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--action":
 			if i+1 < len(args) {
-				path += "&action=" + url.QueryEscape(args[i+1])
+				filters.Action = args[i+1]
 				i++
 			}
 		case "--actor":
 			if i+1 < len(args) {
-				path += "&actor=" + url.QueryEscape(args[i+1])
+				filters.Actor = args[i+1]
 				i++
 			}
 		case "--since":
 			if i+1 < len(args) {
-				path += "&since=" + url.QueryEscape(args[i+1])
+				filters.Since = args[i+1]
 				i++
 			}
 		case "--limit":
 			if i+1 < len(args) {
-				path = strings.Replace(path, "limit=50", "limit="+args[i+1], 1)
+				if n, err := strconv.Atoi(args[i+1]); err == nil {
+					filters.Limit = n
+				}
 				i++
 			}
 		}
 	}
-	data, err := c.get(path)
+	if c.dryRun {
+		data, _ := c.dryRunResult("GET", "/audit-logs", filters)
+		c.printResult(data)
+		return nil
+	}
+	logs, err := c.sdk.ListAuditLogs(c.ctx(), filters, nil)
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data)
+		c.printAnyResult(logs)
 		return nil
 	}
-	var logs []map[string]any
-	json.Unmarshal(data, &logs)
 	if len(logs) == 0 {
 		fmt.Println("No audit logs found.")
 		return nil
 	}
 	var rows [][]string
 	for _, l := range logs {
-		ts := parseTime(mapStr(l, "timestamp"))
-		rows = append(rows, []string{ts, mapStr(l, "action"), mapStr(l, "actor_name"), mapStr(l, "ip")})
+		ts := l.Timestamp.Format("2006-01-02 15:04:05")
+		rows = append(rows, []string{ts, l.Action, l.ActorName, l.IP})
 	}
 	c.printTable([]string{"TIME", "ACTION", "ACTOR", "IP"}, rows)
 	fmt.Fprintf(os.Stderr, "\n%d log(s). Use --json for full detail.\n", len(logs))
