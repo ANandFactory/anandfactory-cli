@@ -1155,11 +1155,13 @@ func cmdStationList(c *client) error {
 
 func cmdStationCreate(c *client, args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: stations create <location> <operator> [--product <id>] [--revision <id>] [--program <id>]")
+		return fmt.Errorf("usage: stations create <location> <operator> [--org-id <id>] [--purpose <dev|production>] [--product <id>] [--revision <id>] [--program <id>]")
 	}
 	params := anandfactory.StationCreateParams{
 		Location: args[0],
 		Operator: args[1],
+		OrgID:    flagVal(os.Args, "--org-id"),
+		Purpose:  flagVal(os.Args, "--purpose"),
 	}
 	if c.dryRun {
 		data, _ := c.dryRunResult("POST", "/stations", params)
@@ -1170,7 +1172,7 @@ func cmdStationCreate(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	stationID := station.Station.ID
+	stationID := station.ID
 	productID := flagVal(os.Args, "--product")
 	revisionID := flagVal(os.Args, "--revision")
 	programID := flagVal(os.Args, "--program")
