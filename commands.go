@@ -427,7 +427,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "services", "ai":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, budgets")
+			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, budgets, keys, sessions, bundles")
 		}
 		switch args[0] {
 		case "invoke":
@@ -486,6 +486,70 @@ func dispatch(c *client, cmd string, args []string) error {
 				return cmdSvcBudgetSet(c, args[2:])
 			}
 			return cmdSvcBudgetGet(c, args[1:])
+		case "keys":
+			if len(args) < 2 {
+				return cmdSvcKeyList(c, args[1:])
+			}
+			switch args[1] {
+			case "list", "ls":
+				return cmdSvcKeyList(c, args[2:])
+			case "create":
+				return cmdSvcKeyCreate(c, args[2:])
+			case "get":
+				if len(args) < 3 {
+					return fmt.Errorf("usage: services keys get <key_id>")
+				}
+				return cmdSvcKeyGet(c, args[2])
+			case "revoke", "rm":
+				if len(args) < 3 {
+					return fmt.Errorf("usage: services keys revoke <key_id>")
+				}
+				return cmdSvcKeyRevoke(c, args[2])
+			case "rotate":
+				if len(args) < 3 {
+					return fmt.Errorf("usage: services keys rotate <key_id>")
+				}
+				return cmdSvcKeyRotate(c, args[2:])
+			default:
+				return fmt.Errorf("unknown subcommand: services keys %s", args[1])
+			}
+		case "sessions":
+			return cmdSvcSessionCreate(c, args[1:])
+		case "bundles":
+			if len(args) < 2 {
+				return cmdBundleList(c, args[1:])
+			}
+			switch args[1] {
+			case "list", "ls":
+				return cmdBundleList(c, args[2:])
+			case "create":
+				return cmdBundleCreate(c, args[2:])
+			case "get":
+				if len(args) < 3 {
+					return fmt.Errorf("usage: services bundles get <bundle_id>")
+				}
+				return cmdBundleGet(c, args[2])
+			case "update":
+				return cmdBundleUpdate(c, args[2:])
+			case "delete", "rm":
+				if len(args) < 3 {
+					return fmt.Errorf("usage: services bundles delete <bundle_id>")
+				}
+				return cmdBundleDelete(c, args[2])
+			case "add-rule":
+				return cmdBundleAddRule(c, args[2:])
+			case "remove-rule":
+				return cmdBundleRemoveRule(c, args[2:])
+			case "assign":
+				return cmdBundleAssign(c, args[2:])
+			case "device":
+				if len(args) < 3 {
+					return fmt.Errorf("usage: services bundles device <device_id>")
+				}
+				return cmdDeviceUsage(c, args[2])
+			default:
+				return fmt.Errorf("unknown subcommand: services bundles %s", args[1])
+			}
 		default:
 			return fmt.Errorf("unknown subcommand: services %s", args[0])
 		}
@@ -3842,6 +3906,277 @@ func cmdSystemCapabilities(c *client) error {
 	for _, r := range caps.SystemRoles {
 		fmt.Printf("  %-20s %v\n", r.Name, r.Capabilities)
 	}
+	return nil
+}
+
+// --- Service keys CLI ---
+
+func cmdSvcKeyCreate(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: services keys create <program_id> [--name <name>] [--expires-in <days>]")
+	}
+	body := map[string]any{
+		"program_id": args[0],
+	}
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--name":
+			if i+1 < len(args) {
+				body["name"] = args[i+1]
+				i++
+			}
+		case "--expires-in":
+			if i+1 < len(args) {
+				n, _ := strconv.Atoi(args[i+1])
+				body["expires_in_days"] = n
+				i++
+			}
+		}
+	}
+	data, err := c.post("/services/keys", body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory services keys list --program-id <id>")
+	return nil
+}
+
+func cmdSvcKeyList(c *client, args []string) error {
+	programID := ""
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--program-id" && i+1 < len(args) {
+			programID = args[i+1]
+			i++
+		}
+	}
+	if programID == "" && len(args) > 0 && !strings.HasPrefix(args[0], "--") {
+		programID = args[0]
+	}
+	if programID == "" {
+		return fmt.Errorf("usage: services keys list <program_id>")
+	}
+	data, err := c.get(fmt.Sprintf("/services/keys?program_id=%s", programID))
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdSvcKeyGet(c *client, id string) error {
+	data, err := c.get(fmt.Sprintf("/services/keys/%s", id))
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdSvcKeyRevoke(c *client, id string) error {
+	data, err := c.del(fmt.Sprintf("/services/keys/%s", id))
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdSvcKeyRotate(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: services keys rotate <key_id> [--grace-period <hours>]  (0 = immediate)")
+	}
+	body := map[string]any{}
+	for i := 1; i < len(args); i++ {
+		if args[i] == "--grace-period" && i+1 < len(args) {
+			n, _ := strconv.Atoi(args[i+1])
+			body["grace_period_hours"] = n
+			i++
+		}
+	}
+	data, err := c.post(fmt.Sprintf("/services/keys/%s/rotate", args[0]), body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory services keys list --program-id <id>")
+	return nil
+}
+
+func cmdSvcSessionCreate(c *client, args []string) error {
+	if len(args) < 3 {
+		return fmt.Errorf("usage: services sessions <key> <device_serial> <service>")
+	}
+	body := map[string]any{
+		"key":           args[0],
+		"device_serial": args[1],
+		"service":       args[2],
+	}
+	data, err := c.post("/services/sessions", body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+// --- Service limit bundles CLI ---
+
+func cmdBundleCreate(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: services bundles create <program_id> --name <name> [--default]")
+	}
+	body := map[string]any{
+		"program_id": args[0],
+	}
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--name":
+			if i+1 < len(args) {
+				body["name"] = args[i+1]
+				i++
+			}
+		case "--default":
+			body["is_default"] = true
+		}
+	}
+	data, err := c.post("/services/bundles", body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data, "anandfactory services bundles add-rule <bundle_id> --service <svc> --requests-per-day <n>")
+	return nil
+}
+
+func cmdBundleList(c *client, args []string) error {
+	programID := ""
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--program-id" && i+1 < len(args) {
+			programID = args[i+1]
+			i++
+		}
+	}
+	if programID == "" && len(args) > 0 && !strings.HasPrefix(args[0], "--") {
+		programID = args[0]
+	}
+	if programID == "" {
+		return fmt.Errorf("usage: services bundles list <program_id>")
+	}
+	data, err := c.get(fmt.Sprintf("/services/bundles?program_id=%s", programID))
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdBundleGet(c *client, id string) error {
+	data, err := c.get(fmt.Sprintf("/services/bundles/%s", id))
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdBundleUpdate(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: services bundles update <bundle_id> [--name <name>] [--default]")
+	}
+	body := map[string]any{}
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--name":
+			if i+1 < len(args) {
+				body["name"] = args[i+1]
+				i++
+			}
+		case "--default":
+			body["is_default"] = true
+		}
+	}
+	data, err := c.patch(fmt.Sprintf("/services/bundles/%s", args[0]), body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdBundleDelete(c *client, id string) error {
+	data, err := c.del(fmt.Sprintf("/services/bundles/%s", id))
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdBundleAddRule(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: services bundles add-rule <bundle_id> --service <svc> [--requests-per-day <n>] [--tokens-per-month <n>]")
+	}
+	body := map[string]any{}
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--service":
+			if i+1 < len(args) {
+				body["service"] = args[i+1]
+				i++
+			}
+		case "--requests-per-day":
+			if i+1 < len(args) {
+				n, _ := strconv.Atoi(args[i+1])
+				body["requests_per_day"] = n
+				i++
+			}
+		case "--tokens-per-month":
+			if i+1 < len(args) {
+				n, _ := strconv.Atoi(args[i+1])
+				body["tokens_per_month"] = n
+				i++
+			}
+		}
+	}
+	data, err := c.post(fmt.Sprintf("/services/bundles/%s/rules", args[0]), body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdBundleRemoveRule(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: services bundles remove-rule <bundle_id> <service>")
+	}
+	data, err := c.del(fmt.Sprintf("/services/bundles/%s/rules/%s", args[0], args[1]))
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdBundleAssign(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: services bundles assign <device_id> <bundle_id>")
+	}
+	body := map[string]any{
+		"bundle_id": args[1],
+	}
+	data, err := c.post(fmt.Sprintf("/services/devices/%s/bundle", args[0]), body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdDeviceUsage(c *client, deviceID string) error {
+	data, err := c.get(fmt.Sprintf("/services/devices/%s/usage", deviceID))
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
 	return nil
 }
 
