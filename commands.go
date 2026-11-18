@@ -36,7 +36,7 @@ func (c *client) printAnyResult(v any, breadcrumbs ...string) {
 }
 
 func dispatch(c *client, cmd string, args []string) error {
-	if cmd != "ai" {
+	if cmd != "services" {
 		args = stripFlags(args)
 	}
 
@@ -425,7 +425,7 @@ func dispatch(c *client, cmd string, args []string) error {
 			return fmt.Errorf("unknown subcommand: orgs %s", args[0])
 		}
 
-	case "ai":
+	case "services", "ai":
 		if len(args) == 0 {
 			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, budgets")
 		}
@@ -448,11 +448,11 @@ func dispatch(c *client, cmd string, args []string) error {
 			case "delete", "rm":
 				return cmdAIProviderDelete(c, args[2:])
 			default:
-				return fmt.Errorf("unknown subcommand: ai providers %s", args[1])
+				return fmt.Errorf("unknown subcommand: services providers %s", args[1])
 			}
 		case "programs":
 			if len(args) < 2 {
-				return fmt.Errorf("usage: ai programs <program_id> [providers|enable|disable]")
+				return fmt.Errorf("usage: services programs <program_id> [providers|enable|disable]")
 			}
 			programID := args[1]
 			if len(args) < 3 || args[2] == "providers" {
@@ -461,16 +461,16 @@ func dispatch(c *client, cmd string, args []string) error {
 			switch args[2] {
 			case "enable":
 				if len(args) < 4 {
-					return fmt.Errorf("usage: ai programs <program_id> enable <provider_id>")
+					return fmt.Errorf("usage: services programs <program_id> enable <provider_id>")
 				}
 				return cmdAIProgramProviderEnable(c, programID, args[3])
 			case "disable":
 				if len(args) < 4 {
-					return fmt.Errorf("usage: ai programs <program_id> disable <provider_id>")
+					return fmt.Errorf("usage: services programs <program_id> disable <provider_id>")
 				}
 				return cmdAIProgramProviderDisable(c, programID, args[3])
 			default:
-				return fmt.Errorf("unknown subcommand: ai programs %s %s", programID, args[2])
+				return fmt.Errorf("unknown subcommand: services programs %s %s", programID, args[2])
 			}
 		case "transcribe":
 			return cmdAITranscribe(c, args[1:])
@@ -487,7 +487,7 @@ func dispatch(c *client, cmd string, args []string) error {
 			}
 			return cmdAIBudgetGet(c, args[1:])
 		default:
-			return fmt.Errorf("unknown subcommand: ai %s", args[0])
+			return fmt.Errorf("unknown subcommand: services %s", args[0])
 		}
 
 	case "audit-logs", "audit":
