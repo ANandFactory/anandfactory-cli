@@ -158,7 +158,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "releases", "rel":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, get, update, delete, latest, upload-source, upload-binary, download-source, download-binary")
+			return fmt.Errorf("subcommand required: list, create, get, update, delete, publish, latest, upload-source, upload-binary, download-source, download-binary")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -169,6 +169,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdReleaseGet(c, args[1:])
 		case "update":
 			return cmdReleaseUpdate(c, args[1:])
+		case "publish":
+			return cmdReleasePublish(c, args[1:])
 		case "delete", "rm":
 			return cmdReleaseDelete(c, args[1:])
 		case "latest":
@@ -1629,6 +1631,24 @@ func cmdReleaseDelete(c *client, args []string) error {
 		return err
 	}
 	fmt.Println("Release deleted.")
+	return nil
+}
+
+func cmdReleasePublish(c *client, args []string) error {
+	id, err := needArg(args, 0, "release ID")
+	if err != nil {
+		return fmt.Errorf("usage: releases publish <release_id>")
+	}
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/releases/"+id+"/publish", nil)
+		c.printResult(data)
+		return nil
+	}
+	result, err := c.sdk.PublishRelease(c.ctx(), id)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result, "anandfactory releases list <program_id>", "anandfactory stations build <station_id> <target>")
 	return nil
 }
 

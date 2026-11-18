@@ -741,6 +741,7 @@ var commandRegistry = []cmdDef{
 	{"releases create", "POST", "/programs/:pid/releases", "Create release (draft)", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"version", "string", true, "Semver version (e.g. v1.0.0)"}}, nil, []string{"releases update <id> status=published", "stations build <station_id> <target>"}},
 	{"releases get", "GET", "/releases/:id", "Get release detail", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, []string{"releases update <id> status=published"}},
 	{"releases update", "PATCH", "/releases/:id", "Update release", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, []string{"stations build <station_id> <target>"}},
+	{"releases publish", "POST", "/releases/:id/publish", "Publish release (make available to manufacturers)", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, []string{"releases list <program_id>", "stations build <station_id> <target>"}},
 	{"releases delete", "DELETE", "/releases/:id", "Delete release", []paramSchema{{"id", "uuid", true, "Release ID"}}, nil, nil},
 	{"releases latest", "GET", "/programs/:pid/releases/latest", "Get latest published release", []paramSchema{{"program_id", "uuid", true, "Program ID"}}, nil, []string{"stations build <station_id> <target>"}},
 	{"stations list", "GET", "/stations", "List all stations", nil, nil, []string{"stations get <id>"}},
