@@ -4021,22 +4021,23 @@ func cmdSvcSessionCreate(c *client, args []string) error {
 // --- Service limit bundles CLI ---
 
 func cmdBundleCreate(c *client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("usage: services bundles create <program_id> --name <name> [--default]")
-	}
-	body := map[string]any{
-		"program_id": args[0],
-	}
-	for i := 1; i < len(args); i++ {
+	body := map[string]any{}
+	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--name":
 			if i+1 < len(args) {
 				body["name"] = args[i+1]
 				i++
 			}
-		case "--default":
-			body["is_default"] = true
+		case "--program":
+			if i+1 < len(args) {
+				body["program_id"] = args[i+1]
+				i++
+			}
 		}
+	}
+	if body["name"] == nil {
+		return fmt.Errorf("usage: services bundles create --name <name> [--program <program_id>]")
 	}
 	data, err := c.post("/services/bundles", body)
 	if err != nil {
@@ -4049,7 +4050,7 @@ func cmdBundleCreate(c *client, args []string) error {
 func cmdBundleList(c *client, args []string) error {
 	programID := ""
 	for i := 0; i < len(args); i++ {
-		if args[i] == "--program-id" && i+1 < len(args) {
+		if args[i] == "--program" && i+1 < len(args) {
 			programID = args[i+1]
 			i++
 		}
@@ -4057,10 +4058,11 @@ func cmdBundleList(c *client, args []string) error {
 	if programID == "" && len(args) > 0 && !strings.HasPrefix(args[0], "--") {
 		programID = args[0]
 	}
-	if programID == "" {
-		return fmt.Errorf("usage: services bundles list <program_id>")
+	path := "/services/bundles"
+	if programID != "" {
+		path += fmt.Sprintf("?program_id=%s", programID)
 	}
-	data, err := c.get(fmt.Sprintf("/services/bundles?program_id=%s", programID))
+	data, err := c.get(path)
 	if err != nil {
 		return err
 	}
@@ -4079,7 +4081,7 @@ func cmdBundleGet(c *client, id string) error {
 
 func cmdBundleUpdate(c *client, args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: services bundles update <bundle_id> [--name <name>] [--default]")
+		return fmt.Errorf("usage: services bundles update <bundle_id> [--name <name>] [--program <program_id>]")
 	}
 	body := map[string]any{}
 	for i := 1; i < len(args); i++ {
@@ -4089,8 +4091,11 @@ func cmdBundleUpdate(c *client, args []string) error {
 				body["name"] = args[i+1]
 				i++
 			}
-		case "--default":
-			body["is_default"] = true
+		case "--program":
+			if i+1 < len(args) {
+				body["program_id"] = args[i+1]
+				i++
+			}
 		}
 	}
 	data, err := c.patch(fmt.Sprintf("/services/bundles/%s", args[0]), body)
