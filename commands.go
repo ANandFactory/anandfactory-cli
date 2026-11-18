@@ -4088,29 +4088,36 @@ func cmdBundleDelete(c *client, id string) error {
 
 func cmdBundleAddRule(c *client, args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: services bundles add-rule <bundle_id> --service <svc> [--requests-per-day <n>] [--tokens-per-month <n>]")
+		return fmt.Errorf("usage: services bundles add-rule <bundle_id> --provider <id> --metric <metric> --limit <n> [--window <per_day|per_hour|per_minute|per_month>]")
 	}
 	body := map[string]any{}
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
-		case "--service":
+		case "--provider":
 			if i+1 < len(args) {
-				body["service"] = args[i+1]
+				body["provider_id"] = args[i+1]
 				i++
 			}
-		case "--requests-per-day":
+		case "--metric":
 			if i+1 < len(args) {
-				n, _ := strconv.Atoi(args[i+1])
-				body["requests_per_day"] = n
+				body["metric"] = args[i+1]
 				i++
 			}
-		case "--tokens-per-month":
+		case "--limit":
 			if i+1 < len(args) {
-				n, _ := strconv.Atoi(args[i+1])
-				body["tokens_per_month"] = n
+				n, _ := strconv.ParseInt(args[i+1], 10, 64)
+				body["limit_value"] = n
+				i++
+			}
+		case "--window":
+			if i+1 < len(args) {
+				body["time_window"] = args[i+1]
 				i++
 			}
 		}
+	}
+	if body["provider_id"] == nil || body["metric"] == nil {
+		return fmt.Errorf("usage: services bundles add-rule <bundle_id> --provider <id> --metric <metric> --limit <n> [--window <per_day|per_hour|per_minute|per_month>]")
 	}
 	data, err := c.post(fmt.Sprintf("/services/bundles/%s/rules", args[0]), body)
 	if err != nil {
@@ -4122,7 +4129,7 @@ func cmdBundleAddRule(c *client, args []string) error {
 
 func cmdBundleRemoveRule(c *client, args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: services bundles remove-rule <bundle_id> <service>")
+		return fmt.Errorf("usage: services bundles remove-rule <bundle_id> <rule_id>")
 	}
 	data, err := c.del(fmt.Sprintf("/services/bundles/%s/rules/%s", args[0], args[1]))
 	if err != nil {
