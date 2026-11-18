@@ -3912,17 +3912,17 @@ func cmdSystemCapabilities(c *client) error {
 // --- Service keys CLI ---
 
 func cmdSvcKeyCreate(c *client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("usage: services keys create <program_id> [--name <name>] [--expires-in <days>]")
-	}
-	body := map[string]any{
-		"program_id": args[0],
-	}
-	for i := 1; i < len(args); i++ {
+	body := map[string]any{}
+	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--name":
 			if i+1 < len(args) {
 				body["name"] = args[i+1]
+				i++
+			}
+		case "--program":
+			if i+1 < len(args) {
+				body["program_id"] = args[i+1]
 				i++
 			}
 		case "--expires-in":
@@ -3937,14 +3937,14 @@ func cmdSvcKeyCreate(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "anandfactory services keys list --program-id <id>")
+	c.printResult(data)
 	return nil
 }
 
 func cmdSvcKeyList(c *client, args []string) error {
 	programID := ""
 	for i := 0; i < len(args); i++ {
-		if args[i] == "--program-id" && i+1 < len(args) {
+		if args[i] == "--program" && i+1 < len(args) {
 			programID = args[i+1]
 			i++
 		}
@@ -3952,10 +3952,11 @@ func cmdSvcKeyList(c *client, args []string) error {
 	if programID == "" && len(args) > 0 && !strings.HasPrefix(args[0], "--") {
 		programID = args[0]
 	}
-	if programID == "" {
-		return fmt.Errorf("usage: services keys list <program_id>")
+	path := "/services/keys"
+	if programID != "" {
+		path += fmt.Sprintf("?program_id=%s", programID)
 	}
-	data, err := c.get(fmt.Sprintf("/services/keys?program_id=%s", programID))
+	data, err := c.get(path)
 	if err != nil {
 		return err
 	}
@@ -3997,7 +3998,7 @@ func cmdSvcKeyRotate(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "anandfactory services keys list --program-id <id>")
+	c.printResult(data, "anandfactory services keys list")
 	return nil
 }
 
