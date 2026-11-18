@@ -431,22 +431,22 @@ func dispatch(c *client, cmd string, args []string) error {
 		}
 		switch args[0] {
 		case "invoke":
-			return cmdAIInvoke(c, args[1:])
+			return cmdSvcInvoke(c, args[1:])
 		case "providers":
 			if len(args) < 2 {
-				return cmdAIProviderList(c)
+				return cmdSvcProviderList(c)
 			}
 			switch args[1] {
 			case "list", "ls":
-				return cmdAIProviderList(c)
+				return cmdSvcProviderList(c)
 			case "create":
-				return cmdAIProviderCreate(c, args[2:])
+				return cmdSvcProviderCreate(c, args[2:])
 			case "get":
-				return cmdAIProviderGet(c, args[2:])
+				return cmdSvcProviderGet(c, args[2:])
 			case "update":
-				return cmdAIProviderUpdate(c, args[2:])
+				return cmdSvcProviderUpdate(c, args[2:])
 			case "delete", "rm":
-				return cmdAIProviderDelete(c, args[2:])
+				return cmdSvcProviderDelete(c, args[2:])
 			default:
 				return fmt.Errorf("unknown subcommand: services providers %s", args[1])
 			}
@@ -456,36 +456,36 @@ func dispatch(c *client, cmd string, args []string) error {
 			}
 			programID := args[1]
 			if len(args) < 3 || args[2] == "providers" {
-				return cmdAIProgramProviderList(c, programID)
+				return cmdSvcProgramProviderList(c, programID)
 			}
 			switch args[2] {
 			case "enable":
 				if len(args) < 4 {
 					return fmt.Errorf("usage: services programs <program_id> enable <provider_id>")
 				}
-				return cmdAIProgramProviderEnable(c, programID, args[3])
+				return cmdSvcProgramProviderEnable(c, programID, args[3])
 			case "disable":
 				if len(args) < 4 {
 					return fmt.Errorf("usage: services programs <program_id> disable <provider_id>")
 				}
-				return cmdAIProgramProviderDisable(c, programID, args[3])
+				return cmdSvcProgramProviderDisable(c, programID, args[3])
 			default:
 				return fmt.Errorf("unknown subcommand: services programs %s %s", programID, args[2])
 			}
 		case "transcribe":
-			return cmdAITranscribe(c, args[1:])
+			return cmdSvcTranscribe(c, args[1:])
 		case "calibrate":
-			return cmdAICalibrate(c, args[1:])
+			return cmdSvcCalibrate(c, args[1:])
 		case "usage":
 			if len(args) > 1 && args[1] == "summary" {
-				return cmdAIUsageSummary(c)
+				return cmdSvcUsageSummary(c)
 			}
-			return cmdAIUsageList(c)
+			return cmdSvcUsageList(c)
 		case "budgets":
 			if len(args) > 1 && args[1] == "set" {
-				return cmdAIBudgetSet(c, args[2:])
+				return cmdSvcBudgetSet(c, args[2:])
 			}
-			return cmdAIBudgetGet(c, args[1:])
+			return cmdSvcBudgetGet(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: services %s", args[0])
 		}
@@ -3084,11 +3084,11 @@ func cmdDeviceTemplates(c *client, args []string) error {
 	return nil
 }
 
-// --- AI ---
+// --- Services ---
 
-func cmdAIInvoke(c *client, args []string) error {
+func cmdSvcInvoke(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: ai invoke <provider_id> <model> <prompt> [--station <id>] [--program <id>] [--max-tokens <n>]")
+		return fmt.Errorf("usage: services invoke <provider_id> <model> <prompt> [--station <id>] [--program <id>] [--max-tokens <n>]")
 	}
 	providerID := args[0]
 	model := args[1]
@@ -3127,7 +3127,7 @@ func cmdAIInvoke(c *client, args []string) error {
 	if programID != "" {
 		body["program_id"] = programID
 	}
-	data, err := c.post("/ai/invoke", body)
+	data, err := c.post("/services/invoke", body)
 	if err != nil {
 		return err
 	}
@@ -3135,19 +3135,19 @@ func cmdAIInvoke(c *client, args []string) error {
 	return nil
 }
 
-func cmdAIProviderList(c *client) error {
-	data, err := c.get("/ai/providers")
+func cmdSvcProviderList(c *client) error {
+	data, err := c.get("/services/providers")
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data, "anandfactory ai providers create ...", "anandfactory ai providers get <id>")
+		c.printResult(data, "anandfactory services providers create ...", "anandfactory services providers get <id>")
 		return nil
 	}
 	var providers []map[string]any
 	json.Unmarshal(data, &providers)
 	if len(providers) == 0 {
-		fmt.Println("No AI providers configured.")
+		fmt.Println("No service providers configured.")
 		return nil
 	}
 	headers := []string{"ID", "NAME", "PROVIDER", "ENABLED", "MODELS"}
@@ -3171,9 +3171,9 @@ func cmdAIProviderList(c *client) error {
 	return nil
 }
 
-func cmdAIProviderCreate(c *client, args []string) error {
+func cmdSvcProviderCreate(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: ai providers create <name> <provider> <api_key> [--org <id>] [--base-url <url>] [--models <m1,m2>]")
+		return fmt.Errorf("usage: services providers create <name> <provider> <api_key> [--org <id>] [--base-url <url>] [--models <m1,m2>]")
 	}
 	body := map[string]any{
 		"name":     args[0],
@@ -3199,29 +3199,29 @@ func cmdAIProviderCreate(c *client, args []string) error {
 			}
 		}
 	}
-	data, err := c.post("/ai/providers", body)
+	data, err := c.post("/services/providers", body)
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "anandfactory ai providers list", "anandfactory ai invoke <provider_id> <model> <prompt>")
+	c.printResult(data, "anandfactory services providers list", "anandfactory services invoke <provider_id> <model> <prompt>")
 	return nil
 }
 
-func cmdAIProviderGet(c *client, args []string) error {
+func cmdSvcProviderGet(c *client, args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: ai providers get <id>")
+		return fmt.Errorf("usage: services providers get <id>")
 	}
-	data, err := c.get("/ai/providers/" + args[0])
+	data, err := c.get("/services/providers/" + args[0])
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "anandfactory ai providers update <id> ...", "anandfactory ai invoke <provider_id> <model> <prompt>")
+	c.printResult(data, "anandfactory services providers update <id> ...", "anandfactory services invoke <provider_id> <model> <prompt>")
 	return nil
 }
 
-func cmdAIProviderUpdate(c *client, args []string) error {
+func cmdSvcProviderUpdate(c *client, args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: ai providers update <id> [--name <n>] [--api-key <k>] [--enabled true|false] [--models <m1,m2>]")
+		return fmt.Errorf("usage: services providers update <id> [--name <n>] [--api-key <k>] [--enabled true|false] [--models <m1,m2>]")
 	}
 	body := make(map[string]any)
 	for i := 1; i < len(args); i++ {
@@ -3256,39 +3256,39 @@ func cmdAIProviderUpdate(c *client, args []string) error {
 	if len(body) == 0 {
 		return fmt.Errorf("no fields to update")
 	}
-	data, err := c.patch("/ai/providers/"+args[0], body)
+	data, err := c.patch("/services/providers/"+args[0], body)
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "anandfactory ai providers get "+args[0])
+	c.printResult(data, "anandfactory services providers get "+args[0])
 	return nil
 }
 
-func cmdAIProviderDelete(c *client, args []string) error {
+func cmdSvcProviderDelete(c *client, args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: ai providers delete <id>")
+		return fmt.Errorf("usage: services providers delete <id>")
 	}
-	data, err := c.del("/ai/providers/" + args[0])
+	data, err := c.del("/services/providers/" + args[0])
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "anandfactory ai providers list")
+	c.printResult(data, "anandfactory services providers list")
 	return nil
 }
 
-func cmdAIUsageList(c *client) error {
-	data, err := c.get("/ai/usage")
+func cmdSvcUsageList(c *client) error {
+	data, err := c.get("/services/usage")
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data, "anandfactory ai usage summary")
+		c.printResult(data, "anandfactory services usage summary")
 		return nil
 	}
 	var usage []map[string]any
 	json.Unmarshal(data, &usage)
 	if len(usage) == 0 {
-		fmt.Println("No AI usage recorded.")
+		fmt.Println("No service usage recorded.")
 		return nil
 	}
 	headers := []string{"DATE", "MODEL", "TOKENS", "LATENCY", "STATUS"}
@@ -3306,17 +3306,17 @@ func cmdAIUsageList(c *client) error {
 	return nil
 }
 
-func cmdAIUsageSummary(c *client) error {
-	data, err := c.get("/ai/usage/summary")
+func cmdSvcUsageSummary(c *client) error {
+	data, err := c.get("/services/usage/summary")
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "anandfactory ai usage")
+	c.printResult(data, "anandfactory services usage")
 	return nil
 }
 
-func cmdAIBudgetGet(c *client, args []string) error {
-	path := "/ai/budgets"
+func cmdSvcBudgetGet(c *client, args []string) error {
+	path := "/services/budgets"
 	if len(args) > 0 {
 		path += "?org_id=" + args[0]
 	}
@@ -3324,41 +3324,41 @@ func cmdAIBudgetGet(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "anandfactory ai budgets set <org_id> <limit_cents>")
+	c.printResult(data, "anandfactory services budgets set <org_id> <limit_cents>")
 	return nil
 }
 
-func cmdAIBudgetSet(c *client, args []string) error {
+func cmdSvcBudgetSet(c *client, args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: ai budgets set <org_id> <monthly_limit_cents>")
+		return fmt.Errorf("usage: services budgets set <org_id> <monthly_limit_cents>")
 	}
 	var limitCents int
 	fmt.Sscanf(args[1], "%d", &limitCents)
-	data, err := c.put("/ai/budgets", map[string]any{
+	data, err := c.put("/services/budgets", map[string]any{
 		"org_id":              args[0],
 		"monthly_limit_cents": limitCents,
 	})
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "anandfactory ai budgets")
+	c.printResult(data, "anandfactory services budgets")
 	return nil
 }
 
-func cmdAIProgramProviderList(c *client, programID string) error {
-	data, err := c.get("/ai/programs/" + programID + "/providers")
+func cmdSvcProgramProviderList(c *client, programID string) error {
+	data, err := c.get("/services/programs/" + programID + "/providers")
 	if err != nil {
 		return err
 	}
 	if c.jsonOutput {
-		c.printResult(data, "anandfactory ai programs "+programID+" enable <provider_id>")
+		c.printResult(data, "anandfactory services programs "+programID+" enable <provider_id>")
 		return nil
 	}
 	var providers []map[string]any
 	json.Unmarshal(data, &providers)
 	if len(providers) == 0 {
-		fmt.Println("No AI services enabled for this program.")
-		fmt.Fprintf(os.Stderr, "\n--- next steps ---\n  anandfactory ai providers list\n  anandfactory ai programs %s enable <provider_id>\n", programID)
+		fmt.Println("No services enabled for this program.")
+		fmt.Fprintf(os.Stderr, "\n--- next steps ---\n  anandfactory services providers list\n  anandfactory services programs %s enable <provider_id>\n", programID)
 		return nil
 	}
 	headers := []string{"ID", "NAME", "TYPE", "PROVIDER", "ENABLED"}
@@ -3374,27 +3374,27 @@ func cmdAIProgramProviderList(c *client, programID string) error {
 	return nil
 }
 
-func cmdAIProgramProviderEnable(c *client, programID, providerID string) error {
-	data, err := c.put("/ai/programs/"+programID+"/providers/"+providerID, nil)
+func cmdSvcProgramProviderEnable(c *client, programID, providerID string) error {
+	data, err := c.put("/services/programs/"+programID+"/providers/"+providerID, nil)
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "anandfactory ai programs "+programID+" providers")
+	c.printResult(data, "anandfactory services programs "+programID+" providers")
 	return nil
 }
 
-func cmdAIProgramProviderDisable(c *client, programID, providerID string) error {
-	data, err := c.del("/ai/programs/" + programID + "/providers/" + providerID)
+func cmdSvcProgramProviderDisable(c *client, programID, providerID string) error {
+	data, err := c.del("/services/programs/" + programID + "/providers/" + providerID)
 	if err != nil {
 		return err
 	}
-	c.printResult(data, "anandfactory ai programs "+programID+" providers")
+	c.printResult(data, "anandfactory services programs "+programID+" providers")
 	return nil
 }
 
-func cmdAITranscribe(c *client, args []string) error {
+func cmdSvcTranscribe(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: ai transcribe <provider_id> <program_id> <audio_file> [--station <id>]")
+		return fmt.Errorf("usage: services transcribe <provider_id> <program_id> <audio_file> [--station <id>]")
 	}
 	providerID := args[0]
 	programID := args[1]
@@ -3410,7 +3410,7 @@ func cmdAITranscribe(c *client, args []string) error {
 	if stationID != "" {
 		extraFields = append(extraFields, "station_id", stationID)
 	}
-	data, err := c.uploadFile("/ai/transcribe", "file", filePath, "", extraFields...)
+	data, err := c.uploadFile("/services/transcribe", "file", filePath, "", extraFields...)
 	if err != nil {
 		return err
 	}
@@ -3418,9 +3418,9 @@ func cmdAITranscribe(c *client, args []string) error {
 	return nil
 }
 
-func cmdAICalibrate(c *client, args []string) error {
+func cmdSvcCalibrate(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: ai calibrate <provider_id> <program_id> <image_file> [--station <id>]")
+		return fmt.Errorf("usage: services calibrate <provider_id> <program_id> <image_file> [--station <id>]")
 	}
 	providerID := args[0]
 	programID := args[1]
@@ -3432,7 +3432,7 @@ func cmdAICalibrate(c *client, args []string) error {
 			i++
 		}
 	}
-	data, err := c.uploadFile("/ai/calibrate", "file", filePath, "", extraFields...)
+	data, err := c.uploadFile("/services/calibrate", "file", filePath, "", extraFields...)
 	if err != nil {
 		return err
 	}
