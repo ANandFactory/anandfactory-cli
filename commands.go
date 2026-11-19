@@ -487,7 +487,40 @@ func dispatch(c *client, cmd string, args []string) error {
 			}
 			return cmdSvcBudgetGet(c, args[1:])
 		case "sessions":
-			return cmdSvcSessionCreate(c, args[1:])
+			if len(args) < 2 || args[1] == "list" || args[1] == "ls" {
+				data, err := c.get("/services/sessions")
+				if err != nil {
+					return err
+				}
+				c.printResult(data)
+				return nil
+			}
+			switch args[1] {
+			case "create":
+				return cmdSvcSessionCreate(c, args[2:])
+			case "get":
+				if len(args) < 3 {
+					return fmt.Errorf("usage: services sessions get <id>")
+				}
+				data, err := c.get("/services/sessions/" + args[2])
+				if err != nil {
+					return err
+				}
+				c.printResult(data)
+				return nil
+			case "revoke":
+				if len(args) < 3 {
+					return fmt.Errorf("usage: services sessions revoke <id>")
+				}
+				data, err := c.del("/services/sessions/" + args[2])
+				if err != nil {
+					return err
+				}
+				c.printResult(data)
+				return nil
+			default:
+				return cmdSvcSessionCreate(c, args[1:])
+			}
 		case "bundles":
 			if len(args) < 2 {
 				return cmdBundleList(c, args[1:])

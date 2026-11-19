@@ -230,8 +230,10 @@ Commands:
 
   services invoke <provider> <model> <prompt>  Invoke model via device services
   services transcribe <provider> <program> <file>  Transcribe audio via ASR provider
+  services calibrate <provider> <program> <file>  Calibrate via vision provider
   services providers [list|create|get|update|delete]  Manage service providers (admin)
   services programs <id> [providers|enable|disable]  Manage services per program
+  services sessions [list|create|get|revoke]  Manage service sessions
   services usage [summary]               View service usage logs
   services budgets [set <org_id> <limit>]  View/set service budgets
 
@@ -813,7 +815,10 @@ var commandRegistry = []cmdDef{
 	{"services programs enable", "PUT", "/services/programs/:program_id/providers/:provider_id", "Enable service provider for a program", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"provider_id", "uuid", true, "Provider ID"}}, nil, nil},
 	{"services programs disable", "DELETE", "/services/programs/:program_id/providers/:provider_id", "Disable service provider for a program", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"provider_id", "uuid", true, "Provider ID"}}, nil, nil},
 	{"services transcribe", "POST", "/services/transcribe", "Transcribe audio via ASR provider", []paramSchema{{"provider_id", "uuid", true, "ASR provider ID"}, {"program_id", "uuid", true, "Program ID"}, {"file", "file", true, "Audio file (WAV, FLAC, MP3)"}}, []paramSchema{{"--station", "uuid", false, "Station ID"}}, nil},
-	{"services sessions", "POST", "/services/sessions", "Create a service session (returns token + endpoint)", nil, []paramSchema{{"--service", "string", true, "Service type (e.g. asr, vision)"}, {"--device", "string", false, "Device serial number"}, {"--program", "uuid", false, "Program ID"}, {"--station", "uuid", false, "Station ID"}}, nil},
+	{"services sessions list", "GET", "/services/sessions", "List active service sessions", nil, nil, nil},
+	{"services sessions create", "POST", "/services/sessions", "Create a service session (returns token + endpoint)", nil, []paramSchema{{"--service", "string", true, "Service type (e.g. asr, vision)"}, {"--device", "string", false, "Device serial number"}, {"--program", "uuid", false, "Program ID"}, {"--station", "uuid", false, "Station ID"}}, nil},
+	{"services sessions get", "GET", "/services/sessions/:id", "Get session details", []paramSchema{{"id", "uuid", true, "Session ID"}}, nil, nil},
+	{"services sessions revoke", "DELETE", "/services/sessions/:id", "Revoke an active session", []paramSchema{{"id", "uuid", true, "Session ID"}}, nil, nil},
 	{"services bundles list", "GET", "/services/bundles", "List service limit bundles for the org", nil, nil, nil},
 	{"services bundles create", "POST", "/services/bundles", "Create a service limit bundle (add rules after)", nil, []paramSchema{{"--name", "string", true, "Bundle name (e.g. Consumer Premium)"}}, []string{"services bundles add-rule <bundle_id> --provider <id> --metric requests --limit 1000 --window per_day"}},
 	{"services bundles get", "GET", "/services/bundles/:id", "Get bundle with all rules", []paramSchema{{"id", "uuid", true, "Bundle ID"}}, nil, nil},
@@ -821,8 +826,14 @@ var commandRegistry = []cmdDef{
 	{"services bundles delete", "DELETE", "/services/bundles/:id", "Delete bundle and all its rules (unlinks devices)", []paramSchema{{"id", "uuid", true, "Bundle ID"}}, nil, nil},
 	{"services bundles add-rule", "POST", "/services/bundles/:id/rules", "Add a quota rule to a bundle (upserts by provider+metric)", []paramSchema{{"id", "uuid", true, "Bundle ID"}}, []paramSchema{{"--provider", "string", true, "Provider ID"}, {"--metric", "string", true, "Metric (requests, audio_seconds, tokens, images, concurrent_sessions, cost_cents, storage_bytes)"}, {"--limit", "int", true, "Limit value (0 = unlimited)"}, {"--window", "string", false, "Time window (per_minute, per_hour, per_day, per_month) — omit for allocation"}}, nil},
 	{"services bundles remove-rule", "DELETE", "/services/bundles/:id/rules/:rule_id", "Remove a rule from a bundle", []paramSchema{{"id", "uuid", true, "Bundle ID"}, {"rule_id", "uuid", true, "Rule ID"}}, nil, nil},
-	{"services bundles assign", "POST", "/services/devices/:device_id/bundle", "Assign a limit bundle to a device", []paramSchema{{"device_id", "uuid", true, "Device ID"}, {"bundle_id", "uuid", true, "Bundle ID"}}, nil, nil},
-	{"services bundles device", "GET", "/services/devices/:device_id/usage", "Show device per-service usage and limits", []paramSchema{{"device_id", "uuid", true, "Device ID"}}, nil, nil},
+	{"services bundles assign-device", "POST", "/services/devices/:device_id/bundle", "Assign a limit bundle to a device", []paramSchema{{"device_id", "uuid", true, "Device ID"}, {"bundle_id", "uuid", true, "Bundle ID"}}, nil, nil},
+	{"services bundles unassign-device", "DELETE", "/services/devices/:device_id/bundle", "Remove bundle from a device", []paramSchema{{"device_id", "uuid", true, "Device ID"}}, nil, nil},
+	{"services bundles assign-product", "POST", "/services/products/:product_id/bundle", "Assign a limit bundle to a product", []paramSchema{{"product_id", "uuid", true, "Product ID"}, {"bundle_id", "uuid", true, "Bundle ID"}}, nil, nil},
+	{"services bundles unassign-product", "DELETE", "/services/products/:product_id/bundle", "Remove bundle from a product", []paramSchema{{"product_id", "uuid", true, "Product ID"}}, nil, nil},
+	{"services bundles assign-org", "POST", "/services/orgs/:org_id/bundle", "Assign a limit bundle to an org (admin)", []paramSchema{{"org_id", "uuid", true, "Org ID"}, {"bundle_id", "uuid", true, "Bundle ID"}}, nil, nil},
+	{"services bundles unassign-org", "DELETE", "/services/orgs/:org_id/bundle", "Remove bundle from an org (admin)", []paramSchema{{"org_id", "uuid", true, "Org ID"}}, nil, nil},
+	{"services device-usage", "GET", "/services/devices/:device_id/usage", "Show device per-service usage and limits", []paramSchema{{"device_id", "uuid", true, "Device ID"}}, nil, nil},
+	{"services calibrate", "POST", "/services/calibrate", "Calibrate via vision service provider", []paramSchema{{"provider_id", "uuid", true, "Vision provider ID"}, {"program_id", "uuid", true, "Program ID"}, {"file", "file", true, "Image file (PNG, JPG)"}}, []paramSchema{{"--station", "uuid", false, "Station ID"}}, nil},
 }
 
 func cmdSchema(args []string) {
