@@ -236,6 +236,8 @@ Commands:
   services usage [summary]               View service usage logs
   services budgets [set <org_id> <limit>]  View/set service budgets
 
+  tasks get <id>               Check task status and result
+
   reports render <dir>         Render WATS report locally from manifest + results
 
   schema [command]             Show API schema (agent self-discovery)
@@ -830,6 +832,7 @@ var commandRegistry = []cmdDef{
 	{"services bundles unassign-org", "DELETE", "/services/orgs/:org_id/bundle", "Remove bundle from an org (admin)", []paramSchema{{"org_id", "uuid", true, "Org ID"}}, nil, nil},
 	{"services device-usage", "GET", "/services/devices/:device_id/usage", "Show device per-service usage and limits", []paramSchema{{"device_id", "uuid", true, "Device ID"}}, nil, nil},
 	{"services calibrate", "POST", "/services/calibrate", "Calibrate via vision service provider", []paramSchema{{"provider_id", "uuid", true, "Vision provider ID"}, {"program_id", "uuid", true, "Program ID"}, {"file", "file", true, "Image file (PNG, JPG)"}}, []paramSchema{{"--station", "uuid", false, "Station ID"}}, nil},
+	{"tasks get", "GET", "/tasks/:id", "Get task status and result (for async task polling)", []paramSchema{{"id", "int", true, "Task ID"}}, nil, nil},
 }
 
 func cmdSchema(args []string) {

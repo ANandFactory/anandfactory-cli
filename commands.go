@@ -540,6 +540,20 @@ func dispatch(c *client, cmd string, args []string) error {
 			return fmt.Errorf("unknown subcommand: services %s", args[0])
 		}
 
+	case "tasks":
+		if len(args) == 0 {
+			return fmt.Errorf("usage: anandfactory tasks get <id>")
+		}
+		switch args[0] {
+		case "get", "status":
+			if len(args) < 2 {
+				return fmt.Errorf("usage: anandfactory tasks get <id>")
+			}
+			return cmdTaskGet(c, args[1])
+		default:
+			return fmt.Errorf("unknown subcommand: tasks %s", args[0])
+		}
+
 	case "audit-logs", "audit":
 		return cmdAuditLogs(c, args)
 
@@ -4056,6 +4070,48 @@ func cmdDeviceUsage(c *client, deviceID string) error {
 		return err
 	}
 	c.printResult(data)
+	return nil
+}
+
+func cmdTaskGet(c *client, id string) error {
+	data, err := c.get(fmt.Sprintf("/tasks/%s", id))
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		c.printResult(data)
+		return nil
+	}
+	str := func(k string) string { v, _ := m[k].(string); return v }
+	num := func(k string) float64 { v, _ := m[k].(float64); return v }
+
+	fmt.Printf("Task %.0f\n", num("id"))
+	fmt.Printf("  Type:    %s\n", str("task_type"))
+	fmt.Printf("  Status:  %s\n", str("status"))
+	if v := str("org_id"); v != "" {
+		fmt.Printf("  Org:     %s\n", v)
+	}
+	if v := num("attempts"); v > 0 {
+		fmt.Printf("  Attempts: %.0f\n", v)
+	}
+	if v := str("last_error"); v != "" {
+		fmt.Printf("  Error:   %s\n", v)
+	}
+	if v, ok := m["result"]; ok && v != nil {
+		rj, _ := json.MarshalIndent(v, "           ", "  ")
+		fmt.Printf("  Result:  %s\n", rj)
+	}
+	if v := str("created_at"); v != "" {
+		fmt.Printf("  Created: %s\n", v)
+	}
+	if v := str("finished_at"); v != "" {
+		fmt.Printf("  Finished: %s\n", v)
+	}
 	return nil
 }
 
