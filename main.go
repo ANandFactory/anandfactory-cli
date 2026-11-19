@@ -232,7 +232,6 @@ Commands:
   services transcribe <provider> <program> <file>  Transcribe audio via ASR provider
   services calibrate <provider> <program> <file>  Calibrate via vision provider
   services providers [list|create|get|update|delete]  Manage service providers (admin)
-  services programs <id> [providers|enable|disable]  Manage services per program
   services sessions [list|create|get|revoke]  Manage service sessions
   services usage [summary]               View service usage logs
   services budgets [set <org_id> <limit>]  View/set service budgets
@@ -811,9 +810,6 @@ var commandRegistry = []cmdDef{
 	{"services usage summary", "GET", "/services/usage/summary", "Service usage summary with budget info", nil, nil, nil},
 	{"services budgets", "GET", "/services/budgets", "Get service budget for org", nil, []paramSchema{{"--org", "uuid", false, "Org ID (admin)"}}, []string{"services budgets set <org_id> <limit>"}},
 	{"services budgets set", "PUT", "/services/budgets", "Set service budget for org (admin only)", []paramSchema{{"org_id", "uuid", true, "Org ID"}, {"monthly_limit_cents", "int", true, "Monthly limit in cents"}}, nil, nil},
-	{"services programs providers", "GET", "/services/programs/:program_id/providers", "List service providers enabled for a program", []paramSchema{{"program_id", "uuid", true, "Program ID"}}, nil, []string{"services programs <id> enable <provider_id>"}},
-	{"services programs enable", "PUT", "/services/programs/:program_id/providers/:provider_id", "Enable service provider for a program", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"provider_id", "uuid", true, "Provider ID"}}, nil, nil},
-	{"services programs disable", "DELETE", "/services/programs/:program_id/providers/:provider_id", "Disable service provider for a program", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"provider_id", "uuid", true, "Provider ID"}}, nil, nil},
 	{"services transcribe", "POST", "/services/transcribe", "Transcribe audio via ASR provider", []paramSchema{{"provider_id", "uuid", true, "ASR provider ID"}, {"program_id", "uuid", true, "Program ID"}, {"file", "file", true, "Audio file (WAV, FLAC, MP3)"}}, []paramSchema{{"--station", "uuid", false, "Station ID"}}, nil},
 	{"services sessions list", "GET", "/services/sessions", "List active service sessions", nil, nil, nil},
 	{"services sessions create", "POST", "/services/sessions", "Create a service session (returns token + endpoint)", nil, []paramSchema{{"--service", "string", true, "Service type (e.g. asr, vision)"}, {"--device", "string", false, "Device serial number"}, {"--program", "uuid", false, "Program ID"}, {"--station", "uuid", false, "Station ID"}}, nil},

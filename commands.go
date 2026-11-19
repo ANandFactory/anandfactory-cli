@@ -450,28 +450,6 @@ func dispatch(c *client, cmd string, args []string) error {
 			default:
 				return fmt.Errorf("unknown subcommand: services providers %s", args[1])
 			}
-		case "programs":
-			if len(args) < 2 {
-				return fmt.Errorf("usage: services programs <program_id> [providers|enable|disable]")
-			}
-			programID := args[1]
-			if len(args) < 3 || args[2] == "providers" {
-				return cmdSvcProgramProviderList(c, programID)
-			}
-			switch args[2] {
-			case "enable":
-				if len(args) < 4 {
-					return fmt.Errorf("usage: services programs <program_id> enable <provider_id>")
-				}
-				return cmdSvcProgramProviderEnable(c, programID, args[3])
-			case "disable":
-				if len(args) < 4 {
-					return fmt.Errorf("usage: services programs <program_id> disable <provider_id>")
-				}
-				return cmdSvcProgramProviderDisable(c, programID, args[3])
-			default:
-				return fmt.Errorf("unknown subcommand: services programs %s %s", programID, args[2])
-			}
 		case "transcribe":
 			return cmdSvcTranscribe(c, args[1:])
 		case "calibrate":
@@ -3412,53 +3390,6 @@ func cmdSvcBudgetSet(c *client, args []string) error {
 		return err
 	}
 	c.printResult(data, "anandfactory services budgets")
-	return nil
-}
-
-func cmdSvcProgramProviderList(c *client, programID string) error {
-	data, err := c.get("/services/programs/" + programID + "/providers")
-	if err != nil {
-		return err
-	}
-	if c.jsonOutput {
-		c.printResult(data, "anandfactory services programs "+programID+" enable <provider_id>")
-		return nil
-	}
-	var providers []map[string]any
-	json.Unmarshal(data, &providers)
-	if len(providers) == 0 {
-		fmt.Println("No services enabled for this program.")
-		fmt.Fprintf(os.Stderr, "\n--- next steps ---\n  anandfactory services providers list\n  anandfactory services programs %s enable <provider_id>\n", programID)
-		return nil
-	}
-	headers := []string{"ID", "NAME", "TYPE", "PROVIDER", "ENABLED"}
-	var rows [][]string
-	for _, p := range providers {
-		id := mapStr(p, "id")
-		if len(id) > 8 {
-			id = id[:8]
-		}
-		rows = append(rows, []string{id, mapStr(p, "name"), mapStr(p, "provider_type"), mapStr(p, "provider"), "yes"})
-	}
-	c.printTable(headers, rows)
-	return nil
-}
-
-func cmdSvcProgramProviderEnable(c *client, programID, providerID string) error {
-	data, err := c.put("/services/programs/"+programID+"/providers/"+providerID, nil)
-	if err != nil {
-		return err
-	}
-	c.printResult(data, "anandfactory services programs "+programID+" providers")
-	return nil
-}
-
-func cmdSvcProgramProviderDisable(c *client, programID, providerID string) error {
-	data, err := c.del("/services/programs/" + programID + "/providers/" + providerID)
-	if err != nil {
-		return err
-	}
-	c.printResult(data, "anandfactory services programs "+programID+" providers")
 	return nil
 }
 
