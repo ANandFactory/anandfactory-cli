@@ -427,7 +427,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "services", "ai":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, budgets, keys, sessions, bundles")
+			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, budgets, sessions, bundles")
 		}
 		switch args[0] {
 		case "invoke":
@@ -486,33 +486,6 @@ func dispatch(c *client, cmd string, args []string) error {
 				return cmdSvcBudgetSet(c, args[2:])
 			}
 			return cmdSvcBudgetGet(c, args[1:])
-		case "keys":
-			if len(args) < 2 {
-				return cmdSvcKeyList(c, args[1:])
-			}
-			switch args[1] {
-			case "list", "ls":
-				return cmdSvcKeyList(c, args[2:])
-			case "create":
-				return cmdSvcKeyCreate(c, args[2:])
-			case "get":
-				if len(args) < 3 {
-					return fmt.Errorf("usage: services keys get <key_id>")
-				}
-				return cmdSvcKeyGet(c, args[2])
-			case "revoke", "rm":
-				if len(args) < 3 {
-					return fmt.Errorf("usage: services keys revoke <key_id>")
-				}
-				return cmdSvcKeyRevoke(c, args[2])
-			case "rotate":
-				if len(args) < 3 {
-					return fmt.Errorf("usage: services keys rotate <key_id>")
-				}
-				return cmdSvcKeyRotate(c, args[2:])
-			default:
-				return fmt.Errorf("unknown subcommand: services keys %s", args[1])
-			}
 		case "sessions":
 			return cmdSvcSessionCreate(c, args[1:])
 		case "bundles":
@@ -3911,13 +3884,18 @@ func cmdSystemCapabilities(c *client) error {
 
 // --- Service keys CLI ---
 
-func cmdSvcKeyCreate(c *client, args []string) error {
+func cmdSvcSessionCreate(c *client, args []string) error {
 	body := map[string]any{}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case "--name":
+		case "--service":
 			if i+1 < len(args) {
-				body["name"] = args[i+1]
+				body["service"] = args[i+1]
+				i++
+			}
+		case "--device", "--serial":
+			if i+1 < len(args) {
+				body["device_serial"] = args[i+1]
 				i++
 			}
 		case "--program":
@@ -3925,91 +3903,15 @@ func cmdSvcKeyCreate(c *client, args []string) error {
 				body["program_id"] = args[i+1]
 				i++
 			}
-		case "--expires-in":
+		case "--station":
 			if i+1 < len(args) {
-				n, _ := strconv.Atoi(args[i+1])
-				body["expires_in_days"] = n
+				body["station_id"] = args[i+1]
 				i++
 			}
 		}
 	}
-	data, err := c.post("/services/keys", body)
-	if err != nil {
-		return err
-	}
-	c.printResult(data)
-	return nil
-}
-
-func cmdSvcKeyList(c *client, args []string) error {
-	programID := ""
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--program" && i+1 < len(args) {
-			programID = args[i+1]
-			i++
-		}
-	}
-	if programID == "" && len(args) > 0 && !strings.HasPrefix(args[0], "--") {
-		programID = args[0]
-	}
-	path := "/services/keys"
-	if programID != "" {
-		path += fmt.Sprintf("?program_id=%s", programID)
-	}
-	data, err := c.get(path)
-	if err != nil {
-		return err
-	}
-	c.printResult(data)
-	return nil
-}
-
-func cmdSvcKeyGet(c *client, id string) error {
-	data, err := c.get(fmt.Sprintf("/services/keys/%s", id))
-	if err != nil {
-		return err
-	}
-	c.printResult(data)
-	return nil
-}
-
-func cmdSvcKeyRevoke(c *client, id string) error {
-	data, err := c.del(fmt.Sprintf("/services/keys/%s", id))
-	if err != nil {
-		return err
-	}
-	c.printResult(data)
-	return nil
-}
-
-func cmdSvcKeyRotate(c *client, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("usage: services keys rotate <key_id> [--grace-period <hours>]  (0 = immediate)")
-	}
-	body := map[string]any{}
-	for i := 1; i < len(args); i++ {
-		if args[i] == "--grace-period" && i+1 < len(args) {
-			n, _ := strconv.Atoi(args[i+1])
-			body["grace_period_hours"] = n
-			i++
-		}
-	}
-	data, err := c.post(fmt.Sprintf("/services/keys/%s/rotate", args[0]), body)
-	if err != nil {
-		return err
-	}
-	c.printResult(data, "anandfactory services keys list")
-	return nil
-}
-
-func cmdSvcSessionCreate(c *client, args []string) error {
-	if len(args) < 3 {
-		return fmt.Errorf("usage: services sessions <key> <device_serial> <service>")
-	}
-	body := map[string]any{
-		"key":           args[0],
-		"device_serial": args[1],
-		"service":       args[2],
+	if body["service"] == nil {
+		return fmt.Errorf("usage: services sessions --service <type> [--device <serial> | --program <id>] [--station <id>]")
 	}
 	data, err := c.post("/services/sessions", body)
 	if err != nil {
