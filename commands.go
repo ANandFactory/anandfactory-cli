@@ -542,7 +542,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "tasks":
 		if len(args) == 0 {
-			return fmt.Errorf("usage: anandfactory tasks get <id>")
+			return fmt.Errorf("usage: anandfactory tasks [get|wait] <id>")
 		}
 		switch args[0] {
 		case "get", "status":
@@ -550,6 +550,11 @@ func dispatch(c *client, cmd string, args []string) error {
 				return fmt.Errorf("usage: anandfactory tasks get <id>")
 			}
 			return cmdTaskGet(c, args[1])
+		case "wait":
+			if len(args) < 2 {
+				return fmt.Errorf("usage: anandfactory tasks wait <id>")
+			}
+			return cmdTaskWait(c, args[1])
 		default:
 			return fmt.Errorf("unknown subcommand: tasks %s", args[0])
 		}
@@ -4070,6 +4075,35 @@ func cmdDeviceUsage(c *client, deviceID string) error {
 		return err
 	}
 	c.printResult(data)
+	return nil
+}
+
+func cmdTaskWait(c *client, id string) error {
+	var taskID int64
+	if _, err := fmt.Sscanf(id, "%d", &taskID); err != nil {
+		return fmt.Errorf("invalid task id: %s", id)
+	}
+	fmt.Fprintf(os.Stderr, "Waiting for task %d...\n", taskID)
+	task, err := c.sdk.WaitForTask(c.ctx(), taskID)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(task)
+		return nil
+	}
+	fmt.Printf("Task %d: %s\n", task.ID, task.Status)
+	if task.Result != nil {
+		var pretty json.RawMessage
+		pretty = task.Result
+		formatted, err := json.MarshalIndent(pretty, "", "  ")
+		if err == nil {
+			fmt.Printf("Result:\n%s\n", formatted)
+		}
+	}
+	if task.LastError != "" {
+		fmt.Printf("Error: %s\n", task.LastError)
+	}
 	return nil
 }
 

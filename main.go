@@ -237,6 +237,7 @@ Commands:
   services budgets [set <org_id> <limit>]  View/set service budgets
 
   tasks get <id>               Check task status and result
+  tasks wait <id>              Wait for task to complete (blocking)
 
   reports render <dir>         Render WATS report locally from manifest + results
 
@@ -833,6 +834,7 @@ var commandRegistry = []cmdDef{
 	{"services device-usage", "GET", "/services/devices/:device_id/usage", "Show device per-service usage and limits", []paramSchema{{"device_id", "uuid", true, "Device ID"}}, nil, nil},
 	{"services calibrate", "POST", "/services/calibrate", "Calibrate via vision service provider", []paramSchema{{"provider_id", "uuid", true, "Vision provider ID"}, {"program_id", "uuid", true, "Program ID"}, {"file", "file", true, "Image file (PNG, JPG)"}}, []paramSchema{{"--station", "uuid", false, "Station ID"}}, nil},
 	{"tasks get", "GET", "/tasks/:id", "Get task status and result (for async task polling)", []paramSchema{{"id", "int", true, "Task ID"}}, nil, nil},
+	{"tasks wait", "GET", "/tasks/:id", "Wait for task to complete (polls until terminal state)", []paramSchema{{"id", "int", true, "Task ID"}}, nil, nil},
 }
 
 func cmdSchema(args []string) {
