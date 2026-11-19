@@ -447,6 +447,8 @@ func dispatch(c *client, cmd string, args []string) error {
 				return cmdSvcProviderUpdate(c, args[2:])
 			case "delete", "rm":
 				return cmdSvcProviderDelete(c, args[2:])
+			case "instructions":
+				return cmdSvcProviderInstructions(c, args[2:])
 			default:
 				return fmt.Errorf("unknown subcommand: services providers %s", args[1])
 			}
@@ -3321,6 +3323,34 @@ func cmdSvcProviderDelete(c *client, args []string) error {
 		return err
 	}
 	c.printResult(data, "anandfactory services providers list")
+	return nil
+}
+
+func cmdSvcProviderInstructions(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: services providers instructions <id> [--creds]")
+	}
+	path := "/services/providers/" + args[0] + "/instructions"
+	for _, a := range args[1:] {
+		if a == "--creds" {
+			path += "?creds=true"
+		}
+	}
+	data, err := c.get(path)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var result map[string]any
+	json.Unmarshal(data, &result)
+	if inst, ok := result["instructions"].(string); ok && inst != "" {
+		fmt.Println(inst)
+	} else {
+		fmt.Println("No instructions available for this provider.")
+	}
 	return nil
 }
 
