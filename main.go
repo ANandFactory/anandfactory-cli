@@ -342,8 +342,16 @@ func newClient() (*client, error) {
 		}
 	}
 
+	poll := anandfactory.DefaultPollPolicy()
+	poll.OnPoll = func(task *anandfactory.Task, attempt int, elapsed time.Duration) {
+		if !jsonOutput {
+			fmt.Fprintf(os.Stderr, "\r\033[K  %s (%.0fs)", task.Status, elapsed.Seconds())
+		}
+	}
+
 	sdk := anandfactory.New(url, token).
-		WithUserAgent("anandfactory-cli/" + cliVersion)
+		WithUserAgent("anandfactory-cli/" + cliVersion).
+		WithPollPolicy(poll)
 
 	return &client{
 		sdk:        sdk,

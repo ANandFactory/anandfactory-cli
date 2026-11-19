@@ -1437,8 +1437,14 @@ func cmdStationBuild(c *client, args []string) error {
 		}
 		opts.Version = ver
 	}
+	if !c.jsonOutput {
+		fmt.Fprintf(os.Stderr, "Building %s for station %s...\n", target, id)
+	}
 	bc := []string{fmt.Sprintf("anandfactory stations download %s %s", id, target)}
 	result, err := c.sdk.BuildStation(c.ctx(), id, target, opts)
+	if !c.jsonOutput {
+		fmt.Fprintf(os.Stderr, "\r\033[K")
+	}
 	if err != nil {
 		return err
 	}
@@ -1466,6 +1472,9 @@ func cmdStationDownload(c *client, args []string) error {
 	var dlOpts *anandfactory.BuildOpts
 	if programID := flagVal(os.Args, "--program"); programID != "" {
 		dlOpts = &anandfactory.BuildOpts{ProgramID: programID}
+	}
+	if !c.jsonOutput {
+		fmt.Fprintf(os.Stderr, "Downloading %s for station %s...\n", target, id)
 	}
 	if err := c.sdk.DownloadStationBinary(c.ctx(), id, target, destPath, dlOpts); err != nil {
 		return err
@@ -4085,6 +4094,7 @@ func cmdTaskWait(c *client, id string) error {
 	}
 	fmt.Fprintf(os.Stderr, "Waiting for task %d...\n", taskID)
 	task, err := c.sdk.WaitForTask(c.ctx(), taskID)
+	fmt.Fprintf(os.Stderr, "\r\033[K")
 	if err != nil {
 		return err
 	}
