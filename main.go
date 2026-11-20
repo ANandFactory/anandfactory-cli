@@ -558,6 +558,13 @@ func (c *client) patch(path string, body any) ([]byte, error) {
 	return c.raw.Patch(c.ctx(), path, body)
 }
 
+func (c *client) postMultipart(path, contentType string, body io.Reader) ([]byte, error) {
+	if c.dryRun {
+		return c.dryRunResult("POST (multipart)", path, nil)
+	}
+	return c.raw.PostMultipart(c.ctx(), path, body, contentType)
+}
+
 func (c *client) del(path string) ([]byte, error) {
 	if c.dryRun {
 		return c.dryRunResult("DELETE", path, nil)

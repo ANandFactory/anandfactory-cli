@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/url"
 	"os"
 	"sort"
@@ -427,7 +429,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "services", "ai":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, budgets, sessions, bundles")
+			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, budgets, sessions, bundles, media")
 		}
 		switch args[0] {
 		case "invoke":
@@ -536,6 +538,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			default:
 				return fmt.Errorf("unknown subcommand: services bundles %s", args[1])
 			}
+		case "media":
+			return cmdSvcMedia(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: services %s", args[0])
 		}
@@ -4157,5 +4161,359 @@ func cmdTaskGet(c *client, id string) error {
 		fmt.Printf("  Finished: %s\n", v)
 	}
 	return nil
+}
+
+func cmdSvcMedia(c *client, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("subcommand required: segments, entries, status, transcripts, hooks {list|create|get|metrics|delete}, sync, stream")
+	}
+	switch args[0] {
+	case "segments":
+		uid, rootID := "", ""
+		for i := 1; i < len(args)-1; i += 2 {
+			switch args[i] {
+			case "--uid":
+				uid = args[i+1]
+			case "--root-id":
+				rootID = args[i+1]
+			}
+		}
+		if uid == "" || rootID == "" {
+			return fmt.Errorf("usage: services media segments --uid <uid> --root-id <root_id>")
+		}
+		data, err := c.get(fmt.Sprintf("/services/media/segments?uid=%s&root_id=%s", uid, rootID))
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+
+	case "entries":
+		uid, rootID, from, to := "", "", "", ""
+		for i := 1; i < len(args)-1; i += 2 {
+			switch args[i] {
+			case "--uid":
+				uid = args[i+1]
+			case "--root-id":
+				rootID = args[i+1]
+			case "--from":
+				from = args[i+1]
+			case "--to":
+				to = args[i+1]
+			}
+		}
+		if uid == "" || rootID == "" {
+			return fmt.Errorf("usage: services media entries --uid <uid> --root-id <root_id> [--from <ms>] [--to <ms>]")
+		}
+		path := fmt.Sprintf("/services/media/entries?uid=%s&root_id=%s", uid, rootID)
+		if from != "" {
+			path += "&from=" + from
+		}
+		if to != "" {
+			path += "&to=" + to
+		}
+		data, err := c.get(path)
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+
+	case "status":
+		uid, rootID := "", ""
+		for i := 1; i < len(args)-1; i += 2 {
+			switch args[i] {
+			case "--uid":
+				uid = args[i+1]
+			case "--root-id":
+				rootID = args[i+1]
+			}
+		}
+		if uid == "" || rootID == "" {
+			return fmt.Errorf("usage: services media status --uid <uid> --root-id <root_id>")
+		}
+		data, err := c.get(fmt.Sprintf("/services/media/status?uid=%s&root_id=%s", uid, rootID))
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+
+	case "transcripts":
+		uid, rootID, from, to := "", "", "", ""
+		for i := 1; i < len(args)-1; i += 2 {
+			switch args[i] {
+			case "--uid":
+				uid = args[i+1]
+			case "--root-id":
+				rootID = args[i+1]
+			case "--from":
+				from = args[i+1]
+			case "--to":
+				to = args[i+1]
+			}
+		}
+		if uid == "" || rootID == "" {
+			return fmt.Errorf("usage: services media transcripts --uid <uid> --root-id <root_id> [--from <ms>] [--to <ms>]")
+		}
+		path := fmt.Sprintf("/services/media/transcripts?uid=%s&root_id=%s", uid, rootID)
+		if from != "" {
+			path += "&from=" + from
+		}
+		if to != "" {
+			path += "&to=" + to
+		}
+		data, err := c.get(path)
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+
+	case "hooks":
+		if len(args) < 2 {
+			return fmt.Errorf("subcommand required: list, create, get, metrics, delete")
+		}
+		switch args[1] {
+		case "list", "ls":
+			data, err := c.get("/services/media/hooks")
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "hooks")
+			return nil
+		case "create":
+			name, hookURL, events, batchMs := "", "", "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--name":
+					name = args[i+1]
+				case "--hook-url":
+					hookURL = args[i+1]
+				case "--events":
+					events = args[i+1]
+				case "--batch-interval-ms":
+					batchMs = args[i+1]
+				}
+			}
+			if name == "" || hookURL == "" {
+				return fmt.Errorf("usage: services media hooks create --name <name> --hook-url <url> [--events entry.new,segment.flushed] [--batch-interval-ms 1000]")
+			}
+			payload := map[string]any{"name": name, "url": hookURL}
+			if events != "" {
+				var evList []string
+				for _, e := range strings.Split(events, ",") {
+					e = strings.TrimSpace(e)
+					if e != "" {
+						evList = append(evList, e)
+					}
+				}
+				payload["events"] = evList
+			}
+			if batchMs != "" {
+				if v, err := strconv.Atoi(batchMs); err == nil {
+					payload["batch_interval_ms"] = v
+				}
+			}
+			data, err := c.post("/services/media/hooks", payload)
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "hooks", "create")
+			return nil
+		case "get":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services media hooks get <hook-name>")
+			}
+			data, err := c.get(fmt.Sprintf("/services/media/hooks/%s", url.PathEscape(args[2])))
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "hooks", args[2])
+			return nil
+		case "metrics":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services media hooks metrics <hook-name>")
+			}
+			data, err := c.get(fmt.Sprintf("/services/media/hooks/%s/metrics", url.PathEscape(args[2])))
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "hooks", args[2], "metrics")
+			return nil
+		case "delete", "rm":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services media hooks delete <hook-name>")
+			}
+			data, err := c.del(fmt.Sprintf("/services/media/hooks/%s", url.PathEscape(args[2])))
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "hooks", "delete")
+			return nil
+		default:
+			return fmt.Errorf("unknown subcommand: services media hooks %s", args[1])
+		}
+
+	case "sync":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: services media sync {hello|chunks|durable-ack} [--uid <uid>] [--root-id <root_id>]")
+		}
+		switch args[1] {
+		case "hello":
+			uid, rootID := "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--uid":
+					uid = args[i+1]
+				case "--root-id":
+					rootID = args[i+1]
+				}
+			}
+			if uid == "" || rootID == "" {
+				return fmt.Errorf("usage: services media sync hello --uid <uid> --root-id <root_id>")
+			}
+			data, err := c.post("/services/media/sync", map[string]any{"uid": uid, "root_id": rootID, "safe_seq": 0})
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		case "durable-ack":
+			uid, rootID := "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--uid":
+					uid = args[i+1]
+				case "--root-id":
+					rootID = args[i+1]
+				}
+			}
+			if uid == "" || rootID == "" {
+				return fmt.Errorf("usage: services media sync durable-ack --uid <uid> --root-id <root_id>")
+			}
+			data, err := c.post("/services/media/sync/durable-ack", map[string]any{"uid": uid, "root_id": rootID, "chunk_seqs": []int{}})
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		case "files":
+			uid, rootID, codec, filePath := "", "", "opus", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--uid":
+					uid = args[i+1]
+				case "--root-id":
+					rootID = args[i+1]
+				case "--codec":
+					codec = args[i+1]
+				case "--file":
+					filePath = args[i+1]
+				}
+			}
+			if uid == "" || rootID == "" || filePath == "" {
+				return fmt.Errorf("usage: services media sync files --uid <uid> --root-id <root_id> --file <path> [--codec <codec>]")
+			}
+			fileData, err := os.ReadFile(filePath)
+			if err != nil {
+				return fmt.Errorf("read file: %w", err)
+			}
+			body := &bytes.Buffer{}
+			w := multipart.NewWriter(body)
+			w.WriteField("uid", uid)
+			w.WriteField("root_id", rootID)
+			w.WriteField("codec", codec)
+			w.WriteField("sample_rate", "16000")
+			w.WriteField("chunk_seq", "1")
+			part, err := w.CreateFormFile("file", filePath)
+			if err != nil {
+				return fmt.Errorf("create form: %w", err)
+			}
+			part.Write(fileData)
+			w.Close()
+			data, err := c.postMultipart("/services/media/sync/files", w.FormDataContentType(), body)
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		default:
+			return fmt.Errorf("unknown sync subcommand: %s (hello, chunks, files, durable-ack)", args[1])
+		}
+
+	case "stream":
+		data, err := c.get("/services/media/stream")
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+
+	case "download":
+		uid, rootID, from, to := "", "", "", ""
+		for i := 1; i < len(args)-1; i += 2 {
+			switch args[i] {
+			case "--uid":
+				uid = args[i+1]
+			case "--root-id":
+				rootID = args[i+1]
+			case "--from":
+				from = args[i+1]
+			case "--to":
+				to = args[i+1]
+			}
+		}
+		if uid == "" || rootID == "" {
+			return fmt.Errorf("usage: services media download --uid <uid> --root-id <root_id> [--from <ms>] [--to <ms>]")
+		}
+		path := fmt.Sprintf("/services/media/download?uid=%s&root_id=%s", uid, rootID)
+		if from != "" {
+			path += "&from=" + from
+		}
+		if to != "" {
+			path += "&to=" + to
+		}
+		data, err := c.get(path)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Downloaded %d bytes\n", len(data))
+		return nil
+
+	case "playback":
+		uid, rootID, from, to := "", "", "", ""
+		for i := 1; i < len(args)-1; i += 2 {
+			switch args[i] {
+			case "--uid":
+				uid = args[i+1]
+			case "--root-id":
+				rootID = args[i+1]
+			case "--from":
+				from = args[i+1]
+			case "--to":
+				to = args[i+1]
+			}
+		}
+		if uid == "" || rootID == "" {
+			return fmt.Errorf("usage: services media playback --uid <uid> --root-id <root_id> [--from <ms>] [--to <ms>]")
+		}
+		path := fmt.Sprintf("/services/media/playback?uid=%s&root_id=%s", uid, rootID)
+		if from != "" {
+			path += "&from=" + from
+		}
+		if to != "" {
+			path += "&to=" + to
+		}
+		data, err := c.get(path)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Streaming %d bytes\n", len(data))
+		return nil
+
+	default:
+		return fmt.Errorf("unknown subcommand: services media %s", args[0])
+	}
 }
 
