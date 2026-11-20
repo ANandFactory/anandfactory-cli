@@ -429,7 +429,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "services", "ai":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, budgets, sessions, bundles, media")
+			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, billing, budgets, sessions, bundles, media")
 		}
 		switch args[0] {
 		case "invoke":
@@ -458,11 +458,33 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdSvcTranscribe(c, args[1:])
 		case "calibrate":
 			return cmdSvcCalibrate(c, args[1:])
+		case "program-providers":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services program-providers <list|enable|disable> <program_id> [provider_id]")
+			}
+			switch args[1] {
+			case "list", "ls":
+				return cmdSvcProgramProviderList(c, args[2])
+			case "enable":
+				if len(args) < 4 {
+					return fmt.Errorf("usage: services program-providers enable <program_id> <provider_id>")
+				}
+				return cmdSvcProgramProviderEnable(c, args[2], args[3])
+			case "disable":
+				if len(args) < 4 {
+					return fmt.Errorf("usage: services program-providers disable <program_id> <provider_id>")
+				}
+				return cmdSvcProgramProviderDisable(c, args[2], args[3])
+			default:
+				return fmt.Errorf("unknown subcommand: services program-providers %s", args[1])
+			}
 		case "usage":
 			if len(args) > 1 && args[1] == "summary" {
 				return cmdSvcUsageSummary(c)
 			}
 			return cmdSvcUsageList(c)
+		case "billing":
+			return cmdSvcBillingSummaries(c)
 		case "budgets":
 			if len(args) > 1 && args[1] == "set" {
 				return cmdSvcBudgetSet(c, args[2:])
@@ -3179,12 +3201,12 @@ func cmdDeviceTemplates(c *client, args []string) error {
 
 func cmdSvcInvoke(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: services invoke <provider_id> <model> <prompt> [--station <id>] [--program <id>] [--max-tokens <n>]")
+		return fmt.Errorf("usage: services invoke <provider_id> <model> <prompt> [--station <id>] [--program <id>] [--device <id>] [--max-tokens <n>]")
 	}
 	providerID := args[0]
 	model := args[1]
 	prompt := args[2]
-	stationID, programID := "", ""
+	stationID, programID, deviceID := "", "", ""
 	maxTokens := 4096
 	for i := 3; i < len(args); i++ {
 		switch args[i] {
@@ -3196,6 +3218,11 @@ func cmdSvcInvoke(c *client, args []string) error {
 		case "--program":
 			if i+1 < len(args) {
 				programID = args[i+1]
+				i++
+			}
+		case "--device":
+			if i+1 < len(args) {
+				deviceID = args[i+1]
 				i++
 			}
 		case "--max-tokens":
@@ -3217,6 +3244,9 @@ func cmdSvcInvoke(c *client, args []string) error {
 	}
 	if programID != "" {
 		body["program_id"] = programID
+	}
+	if deviceID != "" {
+		body["device_id"] = deviceID
 	}
 	data, err := c.post("/services/invoke", body)
 	if err != nil {
@@ -3434,6 +3464,42 @@ func cmdSvcUsageSummary(c *client) error {
 	return nil
 }
 
+func cmdSvcBillingSummaries(c *client) error {
+	data, err := c.get("/services/billing/summaries")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdSvcProgramProviderList(c *client, programID string) error {
+	data, err := c.get("/services/programs/" + programID + "/providers")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdSvcProgramProviderEnable(c *client, programID, providerID string) error {
+	data, err := c.put("/services/programs/"+programID+"/providers/"+providerID, nil)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdSvcProgramProviderDisable(c *client, programID, providerID string) error {
+	data, err := c.del("/services/programs/" + programID + "/providers/" + providerID)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
 func cmdSvcBudgetGet(c *client, args []string) error {
 	path := "/services/budgets"
 	if len(args) > 0 {
@@ -3466,21 +3532,32 @@ func cmdSvcBudgetSet(c *client, args []string) error {
 
 func cmdSvcTranscribe(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: services transcribe <provider_id> <program_id> <audio_file> [--station <id>]")
+		return fmt.Errorf("usage: services transcribe <provider_id> <program_id> <audio_file> [--station <id>] [--device <id>]")
 	}
 	providerID := args[0]
 	programID := args[1]
 	filePath := args[2]
-	stationID := ""
+	stationID, deviceID := "", ""
 	for i := 3; i < len(args); i++ {
-		if args[i] == "--station" && i+1 < len(args) {
-			stationID = args[i+1]
-			i++
+		switch args[i] {
+		case "--station":
+			if i+1 < len(args) {
+				stationID = args[i+1]
+				i++
+			}
+		case "--device":
+			if i+1 < len(args) {
+				deviceID = args[i+1]
+				i++
+			}
 		}
 	}
 	extraFields := []string{"provider_id", providerID, "program_id", programID}
 	if stationID != "" {
 		extraFields = append(extraFields, "station_id", stationID)
+	}
+	if deviceID != "" {
+		extraFields = append(extraFields, "device_id", deviceID)
 	}
 	data, err := c.uploadFile("/services/transcribe", "file", filePath, "", extraFields...)
 	if err != nil {
@@ -3492,16 +3569,24 @@ func cmdSvcTranscribe(c *client, args []string) error {
 
 func cmdSvcCalibrate(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: services calibrate <provider_id> <program_id> <image_file> [--station <id>]")
+		return fmt.Errorf("usage: services calibrate <provider_id> <program_id> <image_file> [--station <id>] [--device <id>]")
 	}
 	providerID := args[0]
 	programID := args[1]
 	filePath := args[2]
 	extraFields := []string{"provider_id", providerID, "program_id", programID}
 	for i := 3; i < len(args); i++ {
-		if args[i] == "--station" && i+1 < len(args) {
-			extraFields = append(extraFields, "station_id", args[i+1])
-			i++
+		switch args[i] {
+		case "--station":
+			if i+1 < len(args) {
+				extraFields = append(extraFields, "station_id", args[i+1])
+				i++
+			}
+		case "--device":
+			if i+1 < len(args) {
+				extraFields = append(extraFields, "device_id", args[i+1])
+				i++
+			}
 		}
 	}
 	data, err := c.uploadFile("/services/calibrate", "file", filePath, "", extraFields...)
