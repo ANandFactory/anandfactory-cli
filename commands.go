@@ -38,7 +38,7 @@ func (c *client) printAnyResult(v any, breadcrumbs ...string) {
 }
 
 func dispatch(c *client, cmd string, args []string) error {
-	if cmd != "services" {
+	if cmd != "services" && cmd != "tasks" {
 		args = stripFlags(args)
 	}
 
@@ -546,9 +546,11 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "tasks":
 		if len(args) == 0 {
-			return fmt.Errorf("usage: anandfactory tasks [get|wait] <id>")
+			return fmt.Errorf("usage: anandfactory tasks [list|get|wait|logs] <id>")
 		}
 		switch args[0] {
+		case "list", "ls":
+			return cmdTaskList(c, args[1:])
 		case "get", "status":
 			if len(args) < 2 {
 				return fmt.Errorf("usage: anandfactory tasks get <id>")
@@ -559,6 +561,11 @@ func dispatch(c *client, cmd string, args []string) error {
 				return fmt.Errorf("usage: anandfactory tasks wait <id>")
 			}
 			return cmdTaskWait(c, args[1])
+		case "logs":
+			if len(args) < 2 {
+				return fmt.Errorf("usage: anandfactory tasks logs <id>")
+			}
+			return cmdTaskLogs(c, args[1])
 		default:
 			return fmt.Errorf("unknown subcommand: tasks %s", args[0])
 		}
@@ -1023,6 +1030,8 @@ func cmdProgramUpdate(c *client, args []string) error {
 		case "repo_ref":
 			params.RepoRef = parts[1]
 			hasUpdate = true
+		case "if_match", "if-match":
+			params.IfMatch = fmt.Sprintf(`"%s"`, parts[1])
 		}
 	}
 	if !hasUpdate {
@@ -4159,6 +4168,116 @@ func cmdTaskGet(c *client, id string) error {
 	}
 	if v := str("finished_at"); v != "" {
 		fmt.Printf("  Finished: %s\n", v)
+	}
+	return nil
+}
+
+func cmdTaskList(c *client, args []string) error {
+	var qType, qStatus, qLimit string
+	for i := 0; i < len(args)-1; i += 2 {
+		switch args[i] {
+		case "--type", "-t":
+			qType = args[i+1]
+		case "--status", "-s":
+			qStatus = args[i+1]
+		case "--limit", "-n":
+			qLimit = args[i+1]
+		}
+	}
+	v := url.Values{}
+	if qType != "" {
+		v.Set("type", qType)
+	}
+	if qStatus != "" {
+		v.Set("status", qStatus)
+	}
+	if qLimit != "" {
+		v.Set("limit", qLimit)
+	}
+	path := "/tasks"
+	if enc := v.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	data, err := c.get(path)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printResult(data)
+		return nil
+	}
+	var resp struct {
+		Tasks []struct {
+			ID        float64 `json:"id"`
+			TaskType  string  `json:"task_type"`
+			Status    string  `json:"status"`
+			Attempts  float64 `json:"attempts"`
+			LastError string  `json:"last_error"`
+			DeviceID  string  `json:"device_id"`
+			CreatedAt string  `json:"created_at"`
+		} `json:"tasks"`
+		Total float64 `json:"total"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		c.printResult(data)
+		return nil
+	}
+	fmt.Printf("Tasks (%.0f total)\n\n", resp.Total)
+	fmt.Printf("%-6s %-12s %-12s %-4s %-20s %s\n", "ID", "TYPE", "STATUS", "ATT", "CREATED", "ERROR")
+	fmt.Printf("%-6s %-12s %-12s %-4s %-20s %s\n", "------", "------------", "------------", "----", "--------------------", "-----")
+	for _, t := range resp.Tasks {
+		errStr := t.LastError
+		if len(errStr) > 50 {
+			errStr = errStr[:50] + "..."
+		}
+		created := t.CreatedAt
+		if len(created) > 19 {
+			created = created[:19]
+		}
+		fmt.Printf("%-6.0f %-12s %-12s %-4.0f %-20s %s\n", t.ID, t.TaskType, t.Status, t.Attempts, created, errStr)
+	}
+	return nil
+}
+
+func cmdTaskLogs(c *client, id string) error {
+	data, err := c.get(fmt.Sprintf("/tasks/%s", id))
+	if err != nil {
+		return err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return fmt.Errorf("parse response: %w", err)
+	}
+
+	fmt.Printf("Task %s — %s (%s)\n", id, m["task_type"], m["status"])
+	if v, _ := m["last_error"].(string); v != "" {
+		fmt.Printf("Error: %s\n", v)
+	}
+	fmt.Println()
+
+	result, ok := m["result"]
+	if !ok || result == nil {
+		fmt.Println("(no logs available)")
+		return nil
+	}
+
+	rm, ok := result.(map[string]any)
+	if !ok {
+		rj, _ := json.MarshalIndent(result, "", "  ")
+		fmt.Println(string(rj))
+		return nil
+	}
+
+	if logs, ok := rm["logs"].(string); ok && logs != "" {
+		fmt.Println("--- Build Logs ---")
+		fmt.Println(logs)
+		fmt.Println("--- End Logs ---")
+	} else {
+		fmt.Println("(no logs in result)")
+	}
+
+	if dur, ok := rm["duration_ms"].(float64); ok && dur > 0 {
+		fmt.Printf("\nDuration: %.1fs\n", dur/1000)
 	}
 	return nil
 }
