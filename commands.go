@@ -1423,7 +1423,7 @@ func cmdStationUnassign(c *client, args []string) error {
 func cmdStationBuild(c *client, args []string) error {
 	id, err := needArg(args, 0, "station ID")
 	if err != nil {
-		return fmt.Errorf("usage: stations build <station_id> <target> [--program <id>]\n  targets: linux-amd64, linux-arm64, windows-386, windows-amd64, windows-arm64, darwin-amd64, darwin-arm64, all")
+		return fmt.Errorf("usage: stations build <station_id> <target> [--program <id>] [--release <id>] [--version <ver>]\n  targets: linux-amd64, linux-arm64, windows-386, windows-amd64, windows-arm64, darwin-amd64, darwin-arm64, all\n  --release  build a specific release (by ID, including drafts)\n  --version  build a specific release (by version string)")
 	}
 	target := "linux-amd64"
 	if len(args) > 1 {
