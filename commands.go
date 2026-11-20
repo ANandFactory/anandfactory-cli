@@ -4165,23 +4165,29 @@ func cmdTaskGet(c *client, id string) error {
 
 func cmdSvcMedia(c *client, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("subcommand required: segments, entries, status, transcripts, hooks {list|create|get|metrics|delete}, sync, stream")
+		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks {list|create|get|metrics|delete}, sync, stream")
 	}
 	switch args[0] {
+	case "devices":
+		data, err := c.get("/services/media/devices")
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+
 	case "segments":
-		uid, rootID := "", ""
+		rootID := ""
 		for i := 1; i < len(args)-1; i += 2 {
 			switch args[i] {
-			case "--uid":
-				uid = args[i+1]
 			case "--root-id":
 				rootID = args[i+1]
 			}
 		}
-		if uid == "" || rootID == "" {
-			return fmt.Errorf("usage: services media segments --uid <uid> --root-id <root_id>")
+		if rootID == "" {
+			return fmt.Errorf("usage: services media segments --root-id <root_id>")
 		}
-		data, err := c.get(fmt.Sprintf("/services/media/segments?uid=%s&root_id=%s", uid, rootID))
+		data, err := c.get(fmt.Sprintf("/services/media/segments?root_id=%s", rootID))
 		if err != nil {
 			return err
 		}
@@ -4189,11 +4195,9 @@ func cmdSvcMedia(c *client, args []string) error {
 		return nil
 
 	case "entries":
-		uid, rootID, from, to := "", "", "", ""
+		rootID, from, to := "", "", ""
 		for i := 1; i < len(args)-1; i += 2 {
 			switch args[i] {
-			case "--uid":
-				uid = args[i+1]
 			case "--root-id":
 				rootID = args[i+1]
 			case "--from":
@@ -4202,10 +4206,10 @@ func cmdSvcMedia(c *client, args []string) error {
 				to = args[i+1]
 			}
 		}
-		if uid == "" || rootID == "" {
-			return fmt.Errorf("usage: services media entries --uid <uid> --root-id <root_id> [--from <ms>] [--to <ms>]")
+		if rootID == "" {
+			return fmt.Errorf("usage: services media entries --root-id <root_id> [--from <ms>] [--to <ms>]")
 		}
-		path := fmt.Sprintf("/services/media/entries?uid=%s&root_id=%s", uid, rootID)
+		path := fmt.Sprintf("/services/media/entries?root_id=%s", rootID)
 		if from != "" {
 			path += "&from=" + from
 		}
@@ -4220,19 +4224,17 @@ func cmdSvcMedia(c *client, args []string) error {
 		return nil
 
 	case "status":
-		uid, rootID := "", ""
+		rootID := ""
 		for i := 1; i < len(args)-1; i += 2 {
 			switch args[i] {
-			case "--uid":
-				uid = args[i+1]
 			case "--root-id":
 				rootID = args[i+1]
 			}
 		}
-		if uid == "" || rootID == "" {
-			return fmt.Errorf("usage: services media status --uid <uid> --root-id <root_id>")
+		if rootID == "" {
+			return fmt.Errorf("usage: services media status --root-id <root_id>")
 		}
-		data, err := c.get(fmt.Sprintf("/services/media/status?uid=%s&root_id=%s", uid, rootID))
+		data, err := c.get(fmt.Sprintf("/services/media/status?root_id=%s", rootID))
 		if err != nil {
 			return err
 		}
@@ -4240,11 +4242,9 @@ func cmdSvcMedia(c *client, args []string) error {
 		return nil
 
 	case "transcripts":
-		uid, rootID, from, to := "", "", "", ""
+		rootID, from, to := "", "", ""
 		for i := 1; i < len(args)-1; i += 2 {
 			switch args[i] {
-			case "--uid":
-				uid = args[i+1]
 			case "--root-id":
 				rootID = args[i+1]
 			case "--from":
@@ -4253,10 +4253,10 @@ func cmdSvcMedia(c *client, args []string) error {
 				to = args[i+1]
 			}
 		}
-		if uid == "" || rootID == "" {
-			return fmt.Errorf("usage: services media transcripts --uid <uid> --root-id <root_id> [--from <ms>] [--to <ms>]")
+		if rootID == "" {
+			return fmt.Errorf("usage: services media transcripts --root-id <root_id> [--from <ms>] [--to <ms>]")
 		}
-		path := fmt.Sprintf("/services/media/transcripts?uid=%s&root_id=%s", uid, rootID)
+		path := fmt.Sprintf("/services/media/transcripts?root_id=%s", rootID)
 		if from != "" {
 			path += "&from=" + from
 		}
@@ -4357,53 +4357,47 @@ func cmdSvcMedia(c *client, args []string) error {
 
 	case "sync":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: services media sync {hello|chunks|durable-ack} [--uid <uid>] [--root-id <root_id>]")
+			return fmt.Errorf("usage: services media sync {hello|chunks|durable-ack} --root-id <root_id>")
 		}
 		switch args[1] {
 		case "hello":
-			uid, rootID := "", ""
+			rootID := ""
 			for i := 2; i < len(args)-1; i += 2 {
 				switch args[i] {
-				case "--uid":
-					uid = args[i+1]
 				case "--root-id":
 					rootID = args[i+1]
 				}
 			}
-			if uid == "" || rootID == "" {
-				return fmt.Errorf("usage: services media sync hello --uid <uid> --root-id <root_id>")
+			if rootID == "" {
+				return fmt.Errorf("usage: services media sync hello --root-id <root_id>")
 			}
-			data, err := c.post("/services/media/sync", map[string]any{"uid": uid, "root_id": rootID, "safe_seq": 0})
+			data, err := c.post("/services/media/sync", map[string]any{"root_id": rootID, "safe_seq": 0})
 			if err != nil {
 				return err
 			}
 			c.printResult(data)
 			return nil
 		case "durable-ack":
-			uid, rootID := "", ""
+			rootID := ""
 			for i := 2; i < len(args)-1; i += 2 {
 				switch args[i] {
-				case "--uid":
-					uid = args[i+1]
 				case "--root-id":
 					rootID = args[i+1]
 				}
 			}
-			if uid == "" || rootID == "" {
-				return fmt.Errorf("usage: services media sync durable-ack --uid <uid> --root-id <root_id>")
+			if rootID == "" {
+				return fmt.Errorf("usage: services media sync durable-ack --root-id <root_id>")
 			}
-			data, err := c.post("/services/media/sync/durable-ack", map[string]any{"uid": uid, "root_id": rootID, "chunk_seqs": []int{}})
+			data, err := c.post("/services/media/sync/durable-ack", map[string]any{"root_id": rootID, "chunk_seqs": []int{}})
 			if err != nil {
 				return err
 			}
 			c.printResult(data)
 			return nil
 		case "files":
-			uid, rootID, codec, filePath := "", "", "opus", ""
+			rootID, codec, filePath := "", "opus", ""
 			for i := 2; i < len(args)-1; i += 2 {
 				switch args[i] {
-				case "--uid":
-					uid = args[i+1]
 				case "--root-id":
 					rootID = args[i+1]
 				case "--codec":
@@ -4412,8 +4406,8 @@ func cmdSvcMedia(c *client, args []string) error {
 					filePath = args[i+1]
 				}
 			}
-			if uid == "" || rootID == "" || filePath == "" {
-				return fmt.Errorf("usage: services media sync files --uid <uid> --root-id <root_id> --file <path> [--codec <codec>]")
+			if rootID == "" || filePath == "" {
+				return fmt.Errorf("usage: services media sync files --root-id <root_id> --file <path> [--codec <codec>]")
 			}
 			fileData, err := os.ReadFile(filePath)
 			if err != nil {
@@ -4421,7 +4415,6 @@ func cmdSvcMedia(c *client, args []string) error {
 			}
 			body := &bytes.Buffer{}
 			w := multipart.NewWriter(body)
-			w.WriteField("uid", uid)
 			w.WriteField("root_id", rootID)
 			w.WriteField("codec", codec)
 			w.WriteField("sample_rate", "16000")
@@ -4451,11 +4444,9 @@ func cmdSvcMedia(c *client, args []string) error {
 		return nil
 
 	case "download":
-		uid, rootID, from, to := "", "", "", ""
+		rootID, from, to := "", "", ""
 		for i := 1; i < len(args)-1; i += 2 {
 			switch args[i] {
-			case "--uid":
-				uid = args[i+1]
 			case "--root-id":
 				rootID = args[i+1]
 			case "--from":
@@ -4464,10 +4455,10 @@ func cmdSvcMedia(c *client, args []string) error {
 				to = args[i+1]
 			}
 		}
-		if uid == "" || rootID == "" {
-			return fmt.Errorf("usage: services media download --uid <uid> --root-id <root_id> [--from <ms>] [--to <ms>]")
+		if rootID == "" {
+			return fmt.Errorf("usage: services media download --root-id <root_id> [--from <ms>] [--to <ms>]")
 		}
-		path := fmt.Sprintf("/services/media/download?uid=%s&root_id=%s", uid, rootID)
+		path := fmt.Sprintf("/services/media/download?root_id=%s", rootID)
 		if from != "" {
 			path += "&from=" + from
 		}
@@ -4482,11 +4473,9 @@ func cmdSvcMedia(c *client, args []string) error {
 		return nil
 
 	case "playback":
-		uid, rootID, from, to := "", "", "", ""
+		rootID, from, to := "", "", ""
 		for i := 1; i < len(args)-1; i += 2 {
 			switch args[i] {
-			case "--uid":
-				uid = args[i+1]
 			case "--root-id":
 				rootID = args[i+1]
 			case "--from":
@@ -4495,10 +4484,10 @@ func cmdSvcMedia(c *client, args []string) error {
 				to = args[i+1]
 			}
 		}
-		if uid == "" || rootID == "" {
-			return fmt.Errorf("usage: services media playback --uid <uid> --root-id <root_id> [--from <ms>] [--to <ms>]")
+		if rootID == "" {
+			return fmt.Errorf("usage: services media playback --root-id <root_id> [--from <ms>] [--to <ms>]")
 		}
-		path := fmt.Sprintf("/services/media/playback?uid=%s&root_id=%s", uid, rootID)
+		path := fmt.Sprintf("/services/media/playback?root_id=%s", rootID)
 		if from != "" {
 			path += "&from=" + from
 		}
