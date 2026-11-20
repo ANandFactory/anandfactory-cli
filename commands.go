@@ -458,26 +458,6 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdSvcTranscribe(c, args[1:])
 		case "calibrate":
 			return cmdSvcCalibrate(c, args[1:])
-		case "program-providers":
-			if len(args) < 3 {
-				return fmt.Errorf("usage: services program-providers <list|enable|disable> <program_id> [provider_id]")
-			}
-			switch args[1] {
-			case "list", "ls":
-				return cmdSvcProgramProviderList(c, args[2])
-			case "enable":
-				if len(args) < 4 {
-					return fmt.Errorf("usage: services program-providers enable <program_id> <provider_id>")
-				}
-				return cmdSvcProgramProviderEnable(c, args[2], args[3])
-			case "disable":
-				if len(args) < 4 {
-					return fmt.Errorf("usage: services program-providers disable <program_id> <provider_id>")
-				}
-				return cmdSvcProgramProviderDisable(c, args[2], args[3])
-			default:
-				return fmt.Errorf("unknown subcommand: services program-providers %s", args[1])
-			}
 		case "usage":
 			if len(args) > 1 && args[1] == "summary" {
 				return cmdSvcUsageSummary(c)
@@ -3466,33 +3446,6 @@ func cmdSvcUsageSummary(c *client) error {
 
 func cmdSvcBillingSummaries(c *client) error {
 	data, err := c.get("/services/billing/summaries")
-	if err != nil {
-		return err
-	}
-	c.printResult(data)
-	return nil
-}
-
-func cmdSvcProgramProviderList(c *client, programID string) error {
-	data, err := c.get("/services/programs/" + programID + "/providers")
-	if err != nil {
-		return err
-	}
-	c.printResult(data)
-	return nil
-}
-
-func cmdSvcProgramProviderEnable(c *client, programID, providerID string) error {
-	data, err := c.put("/services/programs/"+programID+"/providers/"+providerID, nil)
-	if err != nil {
-		return err
-	}
-	c.printResult(data)
-	return nil
-}
-
-func cmdSvcProgramProviderDisable(c *client, programID, providerID string) error {
-	data, err := c.del("/services/programs/" + programID + "/providers/" + providerID)
 	if err != nil {
 		return err
 	}
