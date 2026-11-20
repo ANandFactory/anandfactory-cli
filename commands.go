@@ -3181,12 +3181,12 @@ func cmdDeviceTemplates(c *client, args []string) error {
 
 func cmdSvcInvoke(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: services invoke <provider_id> <model> <prompt> [--station <id>] [--program <id>] [--device <id>] [--max-tokens <n>]")
+		return fmt.Errorf("usage: services invoke <provider_id> <model> <prompt> [--station <id>] [--program <id>] [--device <serial>] [--max-tokens <n>]")
 	}
 	providerID := args[0]
 	model := args[1]
 	prompt := args[2]
-	stationID, programID, deviceID := "", "", ""
+	stationID, programID, deviceSerial := "", "", ""
 	maxTokens := 4096
 	for i := 3; i < len(args); i++ {
 		switch args[i] {
@@ -3202,7 +3202,7 @@ func cmdSvcInvoke(c *client, args []string) error {
 			}
 		case "--device":
 			if i+1 < len(args) {
-				deviceID = args[i+1]
+				deviceSerial = args[i+1]
 				i++
 			}
 		case "--max-tokens":
@@ -3213,25 +3213,20 @@ func cmdSvcInvoke(c *client, args []string) error {
 		}
 	}
 
-	body := map[string]any{
-		"provider_id": providerID,
-		"model":       model,
-		"messages":    []map[string]string{{"role": "user", "content": prompt}},
-		"max_tokens":  maxTokens,
+	req := anandfactory.InvokeRequest{
+		ProviderID:   providerID,
+		Model:        model,
+		Messages:     []map[string]string{{"role": "user", "content": prompt}},
+		MaxTokens:    maxTokens,
+		StationID:    stationID,
+		ProgramID:    programID,
+		DeviceSerial: deviceSerial,
 	}
-	if stationID != "" {
-		body["station_id"] = stationID
-	}
-	if programID != "" {
-		body["program_id"] = programID
-	}
-	if deviceID != "" {
-		body["device_id"] = deviceID
-	}
-	data, err := c.post("/services/invoke", body)
+	resp, err := c.sdk.Invoke(c.ctx(), req)
 	if err != nil {
 		return err
 	}
+	data, _ := json.Marshal(resp)
 	c.printResult(data)
 	return nil
 }
@@ -3485,12 +3480,12 @@ func cmdSvcBudgetSet(c *client, args []string) error {
 
 func cmdSvcTranscribe(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: services transcribe <provider_id> <program_id> <audio_file> [--station <id>] [--device <id>]")
+		return fmt.Errorf("usage: services transcribe <provider_id> <program_id> <audio_file> [--station <id>] [--device <serial>]")
 	}
 	providerID := args[0]
 	programID := args[1]
 	filePath := args[2]
-	stationID, deviceID := "", ""
+	stationID, deviceSerial := "", ""
 	for i := 3; i < len(args); i++ {
 		switch args[i] {
 		case "--station":
@@ -3500,52 +3495,53 @@ func cmdSvcTranscribe(c *client, args []string) error {
 			}
 		case "--device":
 			if i+1 < len(args) {
-				deviceID = args[i+1]
+				deviceSerial = args[i+1]
 				i++
 			}
 		}
 	}
-	extraFields := []string{"provider_id", providerID, "program_id", programID}
-	if stationID != "" {
-		extraFields = append(extraFields, "station_id", stationID)
-	}
-	if deviceID != "" {
-		extraFields = append(extraFields, "device_id", deviceID)
-	}
-	data, err := c.uploadFile("/services/transcribe", "file", filePath, "", extraFields...)
+	resp, err := c.sdk.Transcribe(c.ctx(), providerID, programID, filePath, &anandfactory.TranscribeOptions{
+		StationID:    stationID,
+		DeviceSerial: deviceSerial,
+	})
 	if err != nil {
 		return err
 	}
+	data, _ := json.Marshal(resp)
 	c.printResult(data)
 	return nil
 }
 
 func cmdSvcCalibrate(c *client, args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: services calibrate <provider_id> <program_id> <image_file> [--station <id>] [--device <id>]")
+		return fmt.Errorf("usage: services calibrate <provider_id> <program_id> <image_file> [--station <id>] [--device <serial>]")
 	}
 	providerID := args[0]
 	programID := args[1]
 	filePath := args[2]
-	extraFields := []string{"provider_id", providerID, "program_id", programID}
+	stationID, deviceSerial := "", ""
 	for i := 3; i < len(args); i++ {
 		switch args[i] {
 		case "--station":
 			if i+1 < len(args) {
-				extraFields = append(extraFields, "station_id", args[i+1])
+				stationID = args[i+1]
 				i++
 			}
 		case "--device":
 			if i+1 < len(args) {
-				extraFields = append(extraFields, "device_id", args[i+1])
+				deviceSerial = args[i+1]
 				i++
 			}
 		}
 	}
-	data, err := c.uploadFile("/services/calibrate", "file", filePath, "", extraFields...)
+	resp, err := c.sdk.Calibrate(c.ctx(), providerID, programID, filePath, &anandfactory.CalibrateOptions{
+		StationID:    stationID,
+		DeviceSerial: deviceSerial,
+	})
 	if err != nil {
 		return err
 	}
+	data, _ := json.Marshal(resp)
 	c.printResult(data)
 	return nil
 }
