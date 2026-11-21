@@ -4675,7 +4675,7 @@ func cmdSvcMedia(c *client, args []string) error {
 				}
 			}
 			if rootID == "" {
-				return fmt.Errorf("usage: services media export create --root-id <root_id> [--from <ms>] [--to <ms>] [--format wav|mp3] [--source <source>]")
+				return fmt.Errorf("usage: services media export create --root-id <root_id> [--from <ms>] [--to <ms>] [--format wav|mp3|mp4] [--source <source>]")
 			}
 			payload := map[string]any{"root_id": rootID, "format": format}
 			if from != "" {
