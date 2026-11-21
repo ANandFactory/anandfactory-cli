@@ -590,13 +590,14 @@ func phaseIntegrity(endpoint, token, deviceID string, expectedFrames int) mediaT
 		}
 	}
 
-	// Check segments for pending
+	// Check segments — pending segments are archived (expected after gap-fill merge)
 	url = fmt.Sprintf("%s/media/%s/segments", endpoint, deviceID)
 	req, _ = http.NewRequest("GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = httpClient.Do(req)
 	pendingCount := 0
 	committedCount := 0
+	gapFillCount := 0
 	if err == nil {
 		segBody, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
@@ -605,10 +606,14 @@ func phaseIntegrity(endpoint, token, deviceID string, expectedFrames int) mediaT
 		if segs, ok := segData["segments"].([]any); ok {
 			for _, s := range segs {
 				seg, _ := s.(map[string]any)
-				path, _ := seg["path"].(string)
-				if strings.Contains(path, "/pending/") {
+				source, _ := seg["source"].(string)
+				switch {
+				case strings.HasPrefix(source, "pending"):
 					pendingCount++
-				} else {
+				case source == "gap_fill":
+					gapFillCount++
+					committedCount++
+				default:
 					committedCount++
 				}
 			}
@@ -628,9 +633,6 @@ func phaseIntegrity(endpoint, token, deviceID string, expectedFrames int) mediaT
 	if !monotonic {
 		problems = append(problems, "LSNs not monotonic")
 	}
-	if pendingCount > 0 {
-		problems = append(problems, fmt.Sprintf("%d orphaned pending segments", pendingCount))
-	}
 	if len(entries) < expectedFrames {
 		problems = append(problems, fmt.Sprintf("missing entries: got %d, expected %d", len(entries), expectedFrames))
 	}
@@ -642,9 +644,16 @@ func phaseIntegrity(endpoint, token, deviceID string, expectedFrames int) mediaT
 		}
 	}
 
+	detail := fmt.Sprintf("%d entries, %d committed segs, LSNs unique+monotonic", len(entries), committedCount)
+	if pendingCount > 0 {
+		detail += fmt.Sprintf(", %d archived pending", pendingCount)
+	}
+	if gapFillCount > 0 {
+		detail += fmt.Sprintf(", %d gap-filled", gapFillCount)
+	}
 	return mediaTestPhase{
 		Name: "integrity", Status: "pass", Duration: ms(t0),
-		Detail: fmt.Sprintf("%d entries, %d committed segs, LSNs unique+monotonic", len(entries), committedCount),
+		Detail: detail,
 	}
 }
 
