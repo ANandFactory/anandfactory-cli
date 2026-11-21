@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -22,19 +23,20 @@ type mediaTestPhase struct {
 }
 
 type mediaTestReport struct {
-	DeviceID string           `json:"device_id"`
-	Endpoint string           `json:"endpoint"`
-	Phases   []mediaTestPhase `json:"phases"`
-	Passed   int              `json:"passed"`
-	Failed   int              `json:"failed"`
-	Total    int              `json:"total"`
-	Duration float64          `json:"total_duration_ms"`
+	DeviceID string            `json:"device_id"`
+	Scenario string            `json:"scenario"`
+	Endpoint string            `json:"endpoint"`
+	Phases   []mediaTestPhase  `json:"phases"`
+	Passed   int               `json:"passed"`
+	Failed   int               `json:"failed"`
+	Total    int               `json:"total"`
+	Duration float64           `json:"total_duration_ms"`
 	Links    map[string]string `json:"links,omitempty"`
 }
 
 func cmdSvcMediaTest(c *client, args []string) error {
-	var session, deviceSerial, programID string
-	frames := 10
+	var session, deviceSerial, programID, scenario string
+	frames := 5
 	verbose := false
 
 	for i := 0; i < len(args); i++ {
@@ -59,27 +61,38 @@ func cmdSvcMediaTest(c *client, args []string) error {
 				fmt.Sscanf(args[i+1], "%d", &frames)
 				i++
 			}
+		case "--scenario":
+			if i+1 < len(args) {
+				scenario = args[i+1]
+				i++
+			}
 		case "--verbose", "-v":
 			verbose = true
 		}
 	}
 
 	if session == "" && deviceSerial == "" && programID == "" {
-		return fmt.Errorf("usage: services media test --session <token>\n       services media test --device-serial <serial> [--program-id <id>] [--frames N] [--verbose]")
+		return fmt.Errorf("usage: services media test --session <token> [--scenario basic|realistic]\n       services media test --device-serial <serial> [--program-id <id>] [--scenario basic|realistic] [--frames N] [--verbose]")
 	}
-
+	if scenario == "" {
+		scenario = "basic"
+	}
+	if scenario != "basic" && scenario != "realistic" {
+		return fmt.Errorf("--scenario must be basic or realistic")
+	}
 	if frames < 1 || frames > 1000 {
 		return fmt.Errorf("--frames must be 1-1000")
 	}
 
 	deviceID := fmt.Sprintf("test-%d", time.Now().Unix())
 	start := time.Now()
-	result := mediaTestReport{DeviceID: deviceID}
+	result := mediaTestReport{DeviceID: deviceID, Scenario: scenario}
 
 	if !c.jsonOutput {
-		fmt.Printf("\nservices media test (%d frames)\n\n", frames)
+		fmt.Printf("\nservices media test — %s (%d frames/phase)\n\n", scenario, frames)
 	}
 
+	// Phase 1: Session
 	var sessToken, mediaEndpoint string
 	var ph mediaTestPhase
 
@@ -97,22 +110,73 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	}
 	result.Endpoint = mediaEndpoint
 
-	ph = phaseRecord(mediaEndpoint, sessToken, deviceID, frames)
+	if scenario == "realistic" {
+		return runRealisticScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
+	}
+	return runBasicScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
+}
+
+func runBasicScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+	ph := phaseRecord("record", endpoint, token, deviceID, 1, frames)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 	if ph.Status == "fail" {
-		return finishTest(c, &result, start)
+		return finishTest(c, result, start)
 	}
 
-	ph = phaseRetrieve(mediaEndpoint, sessToken, deviceID, frames)
+	ph = phaseRetrieve(endpoint, token, deviceID, frames)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
-	ph = phaseStatus(mediaEndpoint, sessToken, deviceID, frames)
+	ph = phaseStatus(endpoint, token, deviceID, frames)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
-	return finishTest(c, &result, start)
+	return finishTest(c, result, start)
+}
+
+// runRealisticScenario simulates: online recording → offline buffer → resume online.
+// This is what happens when a user wearing the device walks out of WiFi range
+// and comes back — the device syncs its offline buffer then resumes live streaming.
+func runRealisticScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+	// online-1: user starts recording (live WS stream)
+	ph := phaseRecord("online-1", endpoint, token, deviceID, 1, frames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// offline: device was offline, syncs cached audio via HTTP batch
+	offlineStart := uint64(frames) + 1
+	ph = phaseOfflineSync(endpoint, token, deviceID, offlineStart, frames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// online-2: user back online, resumes live WS stream
+	resumeStart := offlineStart + uint64(frames)
+	ph = phaseRecord("online-2", endpoint, token, deviceID, resumeStart, frames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// retrieve: all 3×frames entries should be visible
+	totalFrames := frames * 3
+	ph = phaseRetrieve(endpoint, token, deviceID, totalFrames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// status: watermark should reflect all data
+	ph = phaseStatus(endpoint, token, deviceID, totalFrames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
 }
 
 func phaseSession(c *client, deviceSerial, programID string) (string, string, mediaTestPhase) {
@@ -161,7 +225,9 @@ func phaseSession(c *client, deviceSerial, programID string) (string, string, me
 	}
 }
 
-func phaseRecord(endpoint, token, deviceID string, frames int) mediaTestPhase {
+// phaseRecord connects via WebSocket, sends frames, verifies acks.
+// seqStart is the first chunk_seq (allows multiple record phases with continuous numbering).
+func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames int) mediaTestPhase {
 	t0 := time.Now()
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
@@ -175,7 +241,7 @@ func phaseRecord(endpoint, token, deviceID string, frames int) mediaTestPhase {
 	conn, _, err := dialer.Dial(wsURL, headers)
 	if err != nil {
 		return mediaTestPhase{
-			Name: "record", Status: "fail", Duration: ms(t0),
+			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("ws connect: %v", err),
 		}
 	}
@@ -185,11 +251,11 @@ func phaseRecord(endpoint, token, deviceID string, frames int) mediaTestPhase {
 		"uid":      "cli-test",
 		"root_id":  deviceID,
 		"channel":  0,
-		"safe_seq": 0,
+		"safe_seq": seqStart - 1,
 	}
 	if err := conn.WriteJSON(hello); err != nil {
 		return mediaTestPhase{
-			Name: "record", Status: "fail", Duration: ms(t0),
+			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("hello: %v", err),
 		}
 	}
@@ -197,14 +263,14 @@ func phaseRecord(endpoint, token, deviceID string, frames int) mediaTestPhase {
 	var resume map[string]any
 	if err := conn.ReadJSON(&resume); err != nil {
 		return mediaTestPhase{
-			Name: "record", Status: "fail", Duration: ms(t0),
+			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("resume: %v", err),
 		}
 	}
 
 	if errMsg, ok := resume["error"].(string); ok {
 		return mediaTestPhase{
-			Name: "record", Status: "fail", Duration: ms(t0),
+			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("server: %s", errMsg),
 		}
 	}
@@ -216,11 +282,12 @@ func phaseRecord(endpoint, token, deviceID string, frames int) mediaTestPhase {
 	}
 
 	acked := 0
-	for seq := uint64(1); seq <= uint64(frames); seq++ {
-		frame := buildTestFrame(seq, now+int64(seq*20), 16000, 1, 20, uint32(seq), audioData)
+	for i := 0; i < frames; i++ {
+		seq := seqStart + uint64(i)
+		frame := buildTestFrame(seq, now+int64(i*20), 16000, 1, 20, uint32(seq), audioData)
 		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
 			return mediaTestPhase{
-				Name: "record", Status: "fail", Duration: ms(t0),
+				Name: name, Status: "fail", Duration: ms(t0),
 				Error: fmt.Sprintf("write frame %d: %v", seq, err),
 			}
 		}
@@ -228,7 +295,7 @@ func phaseRecord(endpoint, token, deviceID string, frames int) mediaTestPhase {
 		var ack map[string]any
 		if err := conn.ReadJSON(&ack); err != nil {
 			return mediaTestPhase{
-				Name: "record", Status: "fail", Duration: ms(t0),
+				Name: name, Status: "fail", Duration: ms(t0),
 				Error: fmt.Sprintf("read ack %d: %v", seq, err),
 			}
 		}
@@ -236,7 +303,7 @@ func phaseRecord(endpoint, token, deviceID string, frames int) mediaTestPhase {
 		ackType, _ := ack["type"].(string)
 		if ackType != "soft_ack" {
 			return mediaTestPhase{
-				Name: "record", Status: "fail", Duration: ms(t0),
+				Name: name, Status: "fail", Duration: ms(t0),
 				Error: fmt.Sprintf("frame %d: expected soft_ack, got %s", seq, ackType),
 			}
 		}
@@ -247,12 +314,89 @@ func phaseRecord(endpoint, token, deviceID string, frames int) mediaTestPhase {
 		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 
 	return mediaTestPhase{
-		Name: "record", Status: "pass", Duration: ms(t0),
-		Detail: fmt.Sprintf("%d/%d acked", acked, frames),
+		Name: name, Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%d/%d acked (seq %d–%d)", acked, frames, seqStart, seqStart+uint64(frames)-1),
 	}
 }
 
-// phaseRetrieve polls the media engine entries API until all frames are stored.
+// phaseOfflineSync simulates the device uploading cached audio via HTTP batch sync.
+func phaseOfflineSync(endpoint, token, deviceID string, seqStart uint64, frames int) mediaTestPhase {
+	t0 := time.Now()
+	httpClient := &http.Client{Timeout: 30 * time.Second}
+
+	now := time.Now().UnixMilli()
+	audioData := make([]byte, 640)
+	for i := range audioData {
+		audioData[i] = byte(i % 256)
+	}
+
+	chunks := make([]map[string]any, frames)
+	for i := 0; i < frames; i++ {
+		seq := seqStart + uint64(i)
+		chunks[i] = map[string]any{
+			"chunk_seq":    seq,
+			"root_at":      now + int64(i*20),
+			"relay_at":     now + int64(i*20),
+			"media_type":   0,
+			"codec":        0,
+			"sample_rate":  16000,
+			"channels":     1,
+			"duration_ms":  20,
+			"live_ordinal": seq,
+			"data":         audioData,
+		}
+	}
+
+	reqBody := map[string]any{
+		"uid":     "cli-test",
+		"root_id": deviceID,
+		"chunks":  chunks,
+	}
+
+	jsonBody, _ := json.Marshal(reqBody)
+	url := endpoint + "/sync/chunks"
+	req, _ := http.NewRequest("POST", url, bytes.NewReader(jsonBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return mediaTestPhase{
+			Name: "offline", Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("sync: %v", err),
+		}
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK {
+		return mediaTestPhase{
+			Name: "offline", Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("sync: HTTP %d — %s", resp.StatusCode, string(body)),
+		}
+	}
+
+	var syncResp map[string]any
+	json.Unmarshal(body, &syncResp)
+
+	acked := 0
+	if sa, ok := syncResp["soft_ack"].([]any); ok {
+		acked = len(sa)
+	}
+
+	if acked < frames {
+		return mediaTestPhase{
+			Name: "offline", Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("sync acked %d/%d", acked, frames),
+		}
+	}
+
+	return mediaTestPhase{
+		Name: "offline", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%d/%d synced (seq %d–%d)", acked, frames, seqStart, seqStart+uint64(frames)-1),
+	}
+}
+
 func phaseRetrieve(endpoint, token, deviceID string, expectedFrames int) mediaTestPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
@@ -311,7 +455,6 @@ func phaseRetrieve(endpoint, token, deviceID string, expectedFrames int) mediaTe
 	}
 }
 
-// phaseStatus checks the device status shows the correct watermark.
 func phaseStatus(endpoint, token, deviceID string, expectedWatermark int) mediaTestPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
