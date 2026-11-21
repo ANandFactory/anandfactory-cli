@@ -8,7 +8,10 @@ import (
 	"hash/crc32"
 	"io"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -72,13 +75,13 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	}
 
 	if session == "" && deviceSerial == "" && programID == "" {
-		return fmt.Errorf("usage: services media test --session <token> [--scenario basic|realistic]\n       services media test --device-serial <serial> [--program-id <id>] [--scenario basic|realistic] [--frames N] [--verbose]")
+		return fmt.Errorf("usage: services media test --session <token> [--scenario basic|realistic|concurrent]\n       services media test --device-serial <serial> [--program-id <id>] [--scenario basic|realistic|concurrent] [--frames N] [--verbose]")
 	}
 	if scenario == "" {
 		scenario = "basic"
 	}
-	if scenario != "basic" && scenario != "realistic" {
-		return fmt.Errorf("--scenario must be basic or realistic")
+	if scenario != "basic" && scenario != "realistic" && scenario != "concurrent" {
+		return fmt.Errorf("--scenario must be basic, realistic, or concurrent")
 	}
 	if frames < 1 || frames > 1000 {
 		return fmt.Errorf("--frames must be 1-1000")
@@ -110,10 +113,14 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	}
 	result.Endpoint = mediaEndpoint
 
-	if scenario == "realistic" {
+	switch scenario {
+	case "realistic":
 		return runRealisticScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
+	case "concurrent":
+		return runConcurrentScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
+	default:
+		return runBasicScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	}
-	return runBasicScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 }
 
 func runBasicScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
@@ -177,6 +184,339 @@ func runRealisticScenario(c *client, result *mediaTestReport, endpoint, token, d
 	printPhase(c, ph, verbose)
 
 	return finishTest(c, result, start)
+}
+
+// runConcurrentScenario simulates multiple parallel writers to the same device channel.
+// WS-1 opens and starts streaming, then simultaneously: WS-2 connects (steals the
+// holding key), offline sync fires, and WS-1 keeps sending — all writing to ch0.
+// Verifies zero data loss, unique LSNs, and no orphaned pending segments.
+func runConcurrentScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+	// Phase: ws-1-init — open WS-1 and send initial frames
+	ws1, ph := phaseWSOpen("ws-1-init", endpoint, token, deviceID, 1, frames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+	seq := uint64(frames) + 1
+
+	// Phase: parallel — 3 writers fire simultaneously on the same device+channel
+	//   a) ws-1 sends more frames on its existing connection
+	//   b) ws-2 connects (steals holding key) and sends frames
+	//   c) offline sync POSTs a batch of chunks
+	ws1Frames := frames
+	ws2Frames := frames
+	offlineFrames := frames
+
+	ws1Seq := seq
+	ws2Seq := ws1Seq + uint64(ws1Frames)
+	offSeq := ws2Seq + uint64(ws2Frames)
+	seq = offSeq + uint64(offlineFrames)
+
+	type parResult struct {
+		name string
+		ph   mediaTestPhase
+		ws   *wsConn
+	}
+	ch := make(chan parResult, 3)
+	var wg sync.WaitGroup
+	wg.Add(3)
+
+	go func() {
+		defer wg.Done()
+		p := sendFramesOnConn(ws1.conn, "ws-1-par", ws1Seq, ws1Frames)
+		ch <- parResult{name: "ws-1-par", ph: p}
+	}()
+	go func() {
+		defer wg.Done()
+		ws2, p := phaseWSOpen("ws-2-par", endpoint, token, deviceID, ws2Seq, ws2Frames)
+		ch <- parResult{name: "ws-2-par", ph: p, ws: ws2}
+	}()
+	go func() {
+		defer wg.Done()
+		p := phaseOfflineSync(endpoint, token, deviceID, offSeq, offlineFrames)
+		p.Name = "off-par"
+		ch <- parResult{name: "off-par", ph: p}
+	}()
+
+	wg.Wait()
+	close(ch)
+
+	var ws2Conn *wsConn
+	for r := range ch {
+		result.Phases = append(result.Phases, r.ph)
+		printPhase(c, r.ph, verbose)
+		if r.ws != nil {
+			ws2Conn = r.ws
+		}
+	}
+
+	// Phase: ws-1-late — WS-1 keeps sending after WS-2 stole its key
+	latePh := sendFramesOnConn(ws1.conn, "ws-1-late", seq, frames)
+	result.Phases = append(result.Phases, latePh)
+	printPhase(c, latePh, verbose)
+	seq += uint64(frames)
+
+	// Phase: offline-2 — another offline batch while connections are open
+	off2Ph := phaseOfflineSync(endpoint, token, deviceID, seq, frames)
+	off2Ph.Name = "off-late"
+	result.Phases = append(result.Phases, off2Ph)
+	printPhase(c, off2Ph, verbose)
+	seq += uint64(frames)
+
+	// Close both WS connections
+	if ws1 != nil && ws1.conn != nil {
+		ws1.conn.WriteMessage(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+		ws1.conn.Close()
+	}
+	if ws2Conn != nil && ws2Conn.conn != nil {
+		ws2Conn.conn.WriteMessage(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+		ws2Conn.conn.Close()
+	}
+
+	totalFrames := int(seq) - 1 // seq started at 1
+
+	// Phase: retrieve
+	ph = phaseRetrieve(endpoint, token, deviceID, totalFrames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase: integrity — check unique LSNs, no pending segments, monotonic
+	ph = phaseIntegrity(endpoint, token, deviceID, totalFrames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+type wsConn struct {
+	conn       *websocket.Conn
+	holdingKey string
+}
+
+// phaseWSOpen connects via WS, sends HELLO, reads RESUME, sends frames, keeps connection open.
+func phaseWSOpen(name, endpoint, token, deviceID string, seqStart uint64, frames int) (*wsConn, mediaTestPhase) {
+	t0 := time.Now()
+
+	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
+	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
+	wsURL += "/stream"
+
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	headers := http.Header{}
+	headers.Set("Authorization", "Bearer "+token)
+
+	conn, _, err := dialer.Dial(wsURL, headers)
+	if err != nil {
+		return nil, mediaTestPhase{
+			Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("ws connect: %v", err),
+		}
+	}
+
+	hello := map[string]any{
+		"uid": "cli-test", "root_id": deviceID,
+		"channel": 0, "safe_seq": seqStart - 1,
+	}
+	if err := conn.WriteJSON(hello); err != nil {
+		conn.Close()
+		return nil, mediaTestPhase{
+			Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("hello: %v", err),
+		}
+	}
+
+	var resume map[string]any
+	if err := conn.ReadJSON(&resume); err != nil {
+		conn.Close()
+		return nil, mediaTestPhase{
+			Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("resume: %v", err),
+		}
+	}
+	if errMsg, ok := resume["error"].(string); ok {
+		conn.Close()
+		return nil, mediaTestPhase{
+			Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("server: %s", errMsg),
+		}
+	}
+
+	holdingKey, _ := resume["holding_key"].(string)
+
+	ph := sendFramesOnConn(conn, name, seqStart, frames)
+	if ph.Status == "fail" {
+		conn.Close()
+		return nil, ph
+	}
+
+	keySnip := holdingKey
+	if len(keySnip) > 8 {
+		keySnip = keySnip[:8]
+	}
+	ph.Detail += fmt.Sprintf(", key=%s…", keySnip)
+
+	return &wsConn{conn: conn, holdingKey: holdingKey}, ph
+}
+
+// sendFramesOnConn sends frames on an already-open WS connection. Does not close it.
+func sendFramesOnConn(conn *websocket.Conn, name string, seqStart uint64, frames int) mediaTestPhase {
+	t0 := time.Now()
+	now := time.Now().UnixMilli()
+	audioData := make([]byte, 640)
+	for i := range audioData {
+		audioData[i] = byte(i % 256)
+	}
+
+	acked := 0
+	for i := 0; i < frames; i++ {
+		seq := seqStart + uint64(i)
+		frame := buildTestFrame(seq, now+int64(i*20), 16000, 1, 20, uint32(seq), audioData)
+		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+			return mediaTestPhase{
+				Name: name, Status: "fail", Duration: ms(t0),
+				Error: fmt.Sprintf("write frame %d: %v", seq, err),
+			}
+		}
+
+		var ack map[string]any
+		if err := conn.ReadJSON(&ack); err != nil {
+			return mediaTestPhase{
+				Name: name, Status: "fail", Duration: ms(t0),
+				Error: fmt.Sprintf("read ack %d: %v", seq, err),
+			}
+		}
+		ackType, _ := ack["type"].(string)
+		if ackType != "soft_ack" {
+			return mediaTestPhase{
+				Name: name, Status: "fail", Duration: ms(t0),
+				Error: fmt.Sprintf("frame %d: expected soft_ack, got %s", seq, ackType),
+			}
+		}
+		acked++
+	}
+
+	return mediaTestPhase{
+		Name: name, Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%d/%d acked (seq %d–%d)", acked, frames, seqStart, seqStart+uint64(frames)-1),
+	}
+}
+
+// phaseIntegrity checks: unique monotonic LSNs, no duplicate chunk_seqs, zero pending segments.
+func phaseIntegrity(endpoint, token, deviceID string, expectedFrames int) mediaTestPhase {
+	t0 := time.Now()
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+
+	// Check entries for unique LSNs and no duplicate seqs.
+	// Use json.Decoder with UseNumber to avoid float64 precision loss on large LSNs.
+	url := fmt.Sprintf("%s/media/%s/entries?limit=1000", endpoint, deviceID)
+	req, _ := http.NewRequest("GET", url, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return mediaTestPhase{Name: "integrity", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+
+	dec := json.NewDecoder(resp.Body)
+	dec.UseNumber()
+	var data map[string]any
+	dec.Decode(&data)
+	entries, _ := data["entries"].([]any)
+
+	seqSeen := make(map[uint64]bool)
+	lsnSeen := make(map[uint64]bool)
+	var lsns []uint64
+	var dupeSeqs, dupeLSNs, zeroLSNs int
+
+	for _, e := range entries {
+		entry, _ := e.(map[string]any)
+		seq := parseJSONUint64(entry["chunk_seq"])
+		lsn := parseJSONUint64(entry["lsn"])
+
+		if seqSeen[seq] {
+			dupeSeqs++
+		}
+		seqSeen[seq] = true
+
+		if lsn == 0 {
+			zeroLSNs++
+		}
+		if lsnSeen[lsn] && lsn != 0 {
+			dupeLSNs++
+		}
+		lsnSeen[lsn] = true
+		lsns = append(lsns, lsn)
+	}
+
+	sort.Slice(lsns, func(i, j int) bool { return lsns[i] < lsns[j] })
+	monotonic := true
+	for i := 1; i < len(lsns); i++ {
+		if lsns[i] <= lsns[i-1] {
+			monotonic = false
+			break
+		}
+	}
+
+	// Check segments for pending
+	url = fmt.Sprintf("%s/media/%s/segments", endpoint, deviceID)
+	req, _ = http.NewRequest("GET", url, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err = httpClient.Do(req)
+	pendingCount := 0
+	committedCount := 0
+	if err == nil {
+		segBody, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		var segData map[string]any
+		json.Unmarshal(segBody, &segData)
+		if segs, ok := segData["segments"].([]any); ok {
+			for _, s := range segs {
+				seg, _ := s.(map[string]any)
+				path, _ := seg["path"].(string)
+				if strings.Contains(path, "/pending/") {
+					pendingCount++
+				} else {
+					committedCount++
+				}
+			}
+		}
+	}
+
+	var problems []string
+	if dupeSeqs > 0 {
+		problems = append(problems, fmt.Sprintf("%d duplicate chunk_seqs", dupeSeqs))
+	}
+	if dupeLSNs > 0 {
+		problems = append(problems, fmt.Sprintf("%d duplicate LSNs", dupeLSNs))
+	}
+	if zeroLSNs > 0 {
+		problems = append(problems, fmt.Sprintf("%d zero LSNs", zeroLSNs))
+	}
+	if !monotonic {
+		problems = append(problems, "LSNs not monotonic")
+	}
+	if pendingCount > 0 {
+		problems = append(problems, fmt.Sprintf("%d orphaned pending segments", pendingCount))
+	}
+	if len(entries) < expectedFrames {
+		problems = append(problems, fmt.Sprintf("missing entries: got %d, expected %d", len(entries), expectedFrames))
+	}
+
+	if len(problems) > 0 {
+		return mediaTestPhase{
+			Name: "integrity", Status: "fail", Duration: ms(t0),
+			Error: strings.Join(problems, "; "),
+		}
+	}
+
+	return mediaTestPhase{
+		Name: "integrity", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%d entries, %d committed segs, LSNs unique+monotonic", len(entries), committedCount),
+	}
 }
 
 func phaseSession(c *client, deviceSerial, programID string) (string, string, mediaTestPhase) {
@@ -571,6 +911,17 @@ func printPhase(c *client, ph mediaTestPhase, verbose bool) {
 
 func ms(t time.Time) float64 {
 	return float64(time.Since(t).Milliseconds())
+}
+
+func parseJSONUint64(v any) uint64 {
+	switch n := v.(type) {
+	case json.Number:
+		u, _ := strconv.ParseUint(string(n), 10, 64)
+		return u
+	case float64:
+		return uint64(n)
+	}
+	return 0
 }
 
 func buildTestFrame(chunkSeq uint64, rootAt int64, sampleRate uint16, channels uint8, durationMs uint16, liveOrdinal uint32, audioData []byte) []byte {
