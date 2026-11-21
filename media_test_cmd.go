@@ -29,6 +29,7 @@ type mediaTestReport struct {
 	Failed   int              `json:"failed"`
 	Total    int              `json:"total"`
 	Duration float64          `json:"total_duration_ms"`
+	Links    map[string]string `json:"links,omitempty"`
 }
 
 func cmdSvcMediaTest(c *client, args []string) error {
@@ -369,16 +370,33 @@ func finishTest(c *client, result *mediaTestReport, start time.Time) error {
 		}
 	}
 
+	if result.Endpoint != "" && result.DeviceID != "" {
+		result.Links = map[string]string{
+			"portal":   fmt.Sprintf("%s/#services/media/%s", c.sdk.BaseURL(), result.DeviceID),
+			"status":   fmt.Sprintf("%s/status/%s", result.Endpoint, result.DeviceID),
+			"entries":  fmt.Sprintf("%s/media/%s/entries?limit=100", result.Endpoint, result.DeviceID),
+			"segments": fmt.Sprintf("%s/media/%s/segments", result.Endpoint, result.DeviceID),
+			"hls":      fmt.Sprintf("%s/media/%s/hls/playlist.m3u8", result.Endpoint, result.DeviceID),
+		}
+	}
+
 	if c.jsonOutput {
 		out, _ := json.MarshalIndent(result, "", "  ")
 		fmt.Println(string(out))
 	} else {
 		fmt.Println()
 		if result.Failed == 0 {
-			fmt.Printf("  %d/%d passed (%.1fs) — device: %s\n\n", result.Passed, result.Total, result.Duration/1000, result.DeviceID)
+			fmt.Printf("  %d/%d passed (%.1fs) — device: %s\n", result.Passed, result.Total, result.Duration/1000, result.DeviceID)
 		} else {
-			fmt.Printf("  %d/%d passed, %d failed (%.1fs)\n\n", result.Passed, result.Total, result.Failed, result.Duration/1000)
+			fmt.Printf("  %d/%d passed, %d failed (%.1fs)\n", result.Passed, result.Total, result.Failed, result.Duration/1000)
 		}
+		if result.Links != nil {
+			fmt.Println()
+			fmt.Printf("  portal:   %s\n", result.Links["portal"])
+			fmt.Printf("  entries:  %s\n", result.Links["entries"])
+			fmt.Printf("  hls:      %s\n", result.Links["hls"])
+		}
+		fmt.Println()
 	}
 
 	if result.Failed > 0 {
