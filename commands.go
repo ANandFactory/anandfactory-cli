@@ -4530,22 +4530,33 @@ func cmdSvcMedia(c *client, args []string) error {
 			return nil
 		case "chunks":
 			rootID, b64data := "", ""
+			mediaType, codec, sampleRate, channels, durationMs := 0, 0, 16000, 1, 20
 			for i := 2; i < len(args)-1; i += 2 {
 				switch args[i] {
 				case "--root-id":
 					rootID = args[i+1]
 				case "--data":
 					b64data = args[i+1]
+				case "--media-type":
+					fmt.Sscanf(args[i+1], "%d", &mediaType)
+				case "--codec":
+					fmt.Sscanf(args[i+1], "%d", &codec)
+				case "--sample-rate":
+					fmt.Sscanf(args[i+1], "%d", &sampleRate)
+				case "--channels":
+					fmt.Sscanf(args[i+1], "%d", &channels)
+				case "--duration-ms":
+					fmt.Sscanf(args[i+1], "%d", &durationMs)
 				}
 			}
 			if rootID == "" || b64data == "" {
-				return fmt.Errorf("usage: services media sync chunks --root-id <root_id> --data <base64>")
+				return fmt.Errorf("usage: services media sync chunks --root-id <root_id> --data <base64> [--media-type 0|1] [--codec 0-18] [--sample-rate N] [--channels N] [--duration-ms N]")
 			}
 			data, err := c.post("/services/media/sync/chunks", map[string]any{
 				"root_id": rootID,
 				"chunks": []map[string]any{{
-					"chunk_seq": 1, "media_type": 0, "codec": 0,
-					"sample_rate": 16000, "channels": 1, "duration_ms": 20,
+					"chunk_seq": 1, "media_type": mediaType, "codec": codec,
+					"sample_rate": sampleRate, "channels": channels, "duration_ms": durationMs,
 					"data": b64data,
 				}},
 			})
