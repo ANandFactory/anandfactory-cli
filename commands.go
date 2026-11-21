@@ -4318,7 +4318,7 @@ func cmdTaskLogs(c *client, id string) error {
 
 func cmdSvcMedia(c *client, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks {list|create|get|metrics|delete}, sync, stream")
+		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks {list|create|get|metrics|delete}, sync, stream, test")
 	}
 	switch args[0] {
 	case "devices":
@@ -4653,6 +4653,9 @@ func cmdSvcMedia(c *client, args []string) error {
 		}
 		fmt.Printf("Streaming %d bytes\n", len(data))
 		return nil
+
+	case "test":
+		return cmdSvcMediaTest(c, args[1:])
 
 	default:
 		return fmt.Errorf("unknown subcommand: services media %s", args[0])
