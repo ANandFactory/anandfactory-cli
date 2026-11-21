@@ -80,8 +80,9 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	if scenario == "" {
 		scenario = "basic"
 	}
-	if scenario != "basic" && scenario != "realistic" && scenario != "concurrent" {
-		return fmt.Errorf("--scenario must be basic, realistic, or concurrent")
+	validScenarios := map[string]bool{"basic": true, "realistic": true, "concurrent": true, "takeover": true}
+	if !validScenarios[scenario] {
+		return fmt.Errorf("--scenario must be basic, realistic, concurrent, or takeover")
 	}
 	if frames < 1 || frames > 1000 {
 		return fmt.Errorf("--frames must be 1-1000")
@@ -118,6 +119,8 @@ func cmdSvcMediaTest(c *client, args []string) error {
 		return runRealisticScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	case "concurrent":
 		return runConcurrentScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
+	case "takeover":
+		return runTakeoverScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	default:
 		return runBasicScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	}
@@ -291,6 +294,125 @@ func runConcurrentScenario(c *client, result *mediaTestReport, endpoint, token, 
 	return finishTest(c, result, start)
 }
 
+// runTakeoverScenario simulates the real-world case where a second client
+// (e.g. user opens app on another phone) takes over while the first is still
+// streaming. The first client's data gets flushed to pending with a stale key.
+// The merger must promote the stale-key data to committed while the second
+// client is still active — zero data loss.
+//
+// Timeline:
+//   ws-1 opens, streams → ws-2 opens (steals key), streams → ws-1 disconnects
+//   (data stuck in pending/key1) → wait for merger → verify ws-1's data promoted
+//   → ws-2 still streaming → ws-2 disconnects → verify all data present
+func runTakeoverScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+	// Phase 1: ws-1 opens and streams
+	ws1, ph := phaseWSOpen("ws-1", endpoint, token, deviceID, 1, frames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+	seq := uint64(frames) + 1
+
+	// Phase 2: ws-2 opens (steals ws-1's holding key) and streams
+	ws2, ph := phaseWSOpen("ws-2", endpoint, token, deviceID, seq, frames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		if ws1 != nil {
+			ws1.conn.Close()
+		}
+		return finishTest(c, result, start)
+	}
+	seq += uint64(frames)
+
+	// Phase 3: ws-1 sends more frames (stale key — data goes to pending/key1)
+	stalePh := sendFramesOnConn(ws1.conn, "ws-1-stale", seq, frames)
+	result.Phases = append(result.Phases, stalePh)
+	printPhase(c, stalePh, verbose)
+	seq += uint64(frames)
+
+	// Phase 4: ws-1 disconnects — data flushes to GCS pending/key1/
+	ws1.conn.WriteMessage(websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	ws1.conn.Close()
+
+	// Phase 5: wait for merger to promote ws-1's stale-key data
+	// Merger runs every 30s; we poll until ws-1's data appears in committed
+	ws1Frames := frames * 2 // ws-1 sent frames in phase 1 + phase 3
+	ph = phaseWaitMerge(endpoint, token, deviceID, ws1Frames, verbose)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 6: ws-2 sends more frames while still connected
+	morePh := sendFramesOnConn(ws2.conn, "ws-2-more", seq, frames)
+	result.Phases = append(result.Phases, morePh)
+	printPhase(c, morePh, verbose)
+	seq += uint64(frames)
+
+	// Phase 7: ws-2 disconnects
+	ws2.conn.WriteMessage(websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	ws2.conn.Close()
+
+	totalFrames := int(seq) - 1
+
+	// Phase 8: retrieve all entries
+	ph = phaseRetrieve(endpoint, token, deviceID, totalFrames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 9: integrity check
+	ph = phaseIntegrity(endpoint, token, deviceID, totalFrames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+// phaseWaitMerge waits until the committed entry count reaches minCommitted.
+// This verifies the merger promotes stale-key pending segments while other
+// connections are still active.
+func phaseWaitMerge(endpoint, token, deviceID string, minCommitted int, verbose bool) mediaTestPhase {
+	t0 := time.Now()
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+
+	deadline := time.Now().Add(90 * time.Second)
+	poll := 0
+
+	for time.Now().Before(deadline) {
+		poll++
+		url := fmt.Sprintf("%s/media/%s/entries?limit=1000", endpoint, deviceID)
+		req, _ := http.NewRequest("GET", url, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			time.Sleep(5 * time.Second)
+			continue
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		var data map[string]any
+		json.Unmarshal(body, &data)
+		if entries, ok := data["entries"].([]any); ok {
+			if len(entries) >= minCommitted {
+				return mediaTestPhase{
+					Name: "merge-wait", Status: "pass", Duration: ms(t0),
+					Detail: fmt.Sprintf("%d committed entries after %d polls (stale-key data promoted)", len(entries), poll),
+				}
+			}
+		}
+		time.Sleep(5 * time.Second)
+	}
+
+	return mediaTestPhase{
+		Name: "merge-wait", Status: "fail", Duration: ms(t0),
+		Error: fmt.Sprintf("stale-key data not promoted after 90s (%d polls)", poll),
+	}
+}
+
 type wsConn struct {
 	conn       *websocket.Conn
 	holdingKey string
@@ -381,19 +503,26 @@ func sendFramesOnConn(conn *websocket.Conn, name string, seqStart uint64, frames
 			}
 		}
 
-		var ack map[string]any
-		if err := conn.ReadJSON(&ack); err != nil {
-			return mediaTestPhase{
-				Name: name, Status: "fail", Duration: ms(t0),
-				Error: fmt.Sprintf("read ack %d: %v", seq, err),
+		// Read until we get soft_ack (skip durable_ack messages from the batcher)
+		for {
+			var ack map[string]any
+			if err := conn.ReadJSON(&ack); err != nil {
+				return mediaTestPhase{
+					Name: name, Status: "fail", Duration: ms(t0),
+					Error: fmt.Sprintf("read ack %d: %v", seq, err),
+				}
 			}
-		}
-		ackType, _ := ack["type"].(string)
-		if ackType != "soft_ack" {
-			return mediaTestPhase{
-				Name: name, Status: "fail", Duration: ms(t0),
-				Error: fmt.Sprintf("frame %d: expected soft_ack, got %s", seq, ackType),
+			ackType, _ := ack["type"].(string)
+			if ackType == "durable_ack" {
+				continue
 			}
+			if ackType != "soft_ack" {
+				return mediaTestPhase{
+					Name: name, Status: "fail", Duration: ms(t0),
+					Error: fmt.Sprintf("frame %d: expected soft_ack, got %s", seq, ackType),
+				}
+			}
+			break
 		}
 		acked++
 	}
@@ -632,20 +761,25 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 			}
 		}
 
-		var ack map[string]any
-		if err := conn.ReadJSON(&ack); err != nil {
-			return mediaTestPhase{
-				Name: name, Status: "fail", Duration: ms(t0),
-				Error: fmt.Sprintf("read ack %d: %v", seq, err),
+		for {
+			var ack map[string]any
+			if err := conn.ReadJSON(&ack); err != nil {
+				return mediaTestPhase{
+					Name: name, Status: "fail", Duration: ms(t0),
+					Error: fmt.Sprintf("read ack %d: %v", seq, err),
+				}
 			}
-		}
-
-		ackType, _ := ack["type"].(string)
-		if ackType != "soft_ack" {
-			return mediaTestPhase{
-				Name: name, Status: "fail", Duration: ms(t0),
-				Error: fmt.Sprintf("frame %d: expected soft_ack, got %s", seq, ackType),
+			ackType, _ := ack["type"].(string)
+			if ackType == "durable_ack" {
+				continue
 			}
+			if ackType != "soft_ack" {
+				return mediaTestPhase{
+					Name: name, Status: "fail", Duration: ms(t0),
+					Error: fmt.Sprintf("frame %d: expected soft_ack, got %s", seq, ackType),
+				}
+			}
+			break
 		}
 		acked++
 	}
