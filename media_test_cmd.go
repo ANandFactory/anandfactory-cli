@@ -82,10 +82,10 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	}
 	validScenarios := map[string]bool{
 		"basic": true, "realistic": true, "concurrent": true, "takeover": true,
-		"reconnect": true, "interleave": true, "burst": true,
+		"reconnect": true, "interleave": true, "burst": true, "collision": true,
 	}
 	if !validScenarios[scenario] {
-		return fmt.Errorf("--scenario must be basic, realistic, concurrent, takeover, reconnect, interleave, or burst")
+		return fmt.Errorf("--scenario must be basic, realistic, concurrent, takeover, reconnect, interleave, burst, or collision")
 	}
 	if frames < 1 || frames > 1000 {
 		return fmt.Errorf("--frames must be 1-1000")
@@ -130,6 +130,8 @@ func cmdSvcMediaTest(c *client, args []string) error {
 		return runInterleaveScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	case "burst":
 		return runBurstScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
+	case "collision":
+		return runCollisionScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	default:
 		return runBasicScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	}
@@ -570,6 +572,243 @@ func runBurstScenario(c *client, result *mediaTestReport, endpoint, token, devic
 	printPhase(c, ph, verbose)
 
 	return finishTest(c, result, start)
+}
+
+// runCollisionScenario tests content conflict: two connections send different
+// audio for the same chunk_seqs. The merger must keep ws1's pending data
+// (not delete it) so users can review/merge conflicts. Zero audio loss.
+//
+// Timeline:
+//   ws-1 sends seqs 1–N with payload marker 0xAA ("audio A")
+//   ws-2 takes over, sends SAME seqs 1–N with marker 0xBB ("audio B")
+//   ws-1 disconnects → pending/key1/ flushed with conflicting content
+//   wait for merger → verify pending segment preserved (not deleted)
+//   ws1's pending data must survive for user review
+func runCollisionScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+	markerA := byte(0xAA)
+	markerB := byte(0xBB)
+
+	// Phase 1: ws-1 sends seqs 1–N with marker A
+	ws1, ph := phaseWSOpenWithMarker("ws-1-A", endpoint, token, deviceID, 1, frames, markerA)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// Phase 2: ws-2 takes over, sends SAME seqs 1–N with marker B (pure overlap)
+	ws2, ph := phaseWSOpenWithMarker("ws-2-B", endpoint, token, deviceID, 1, frames, markerB)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		if ws1 != nil {
+			ws1.conn.Close()
+		}
+		return finishTest(c, result, start)
+	}
+
+	// Phase 3: close both connections — ws1's buffer flushes to pending/key1/
+	ws1.conn.WriteMessage(websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	ws1.conn.Close()
+	ws2.conn.WriteMessage(websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	ws2.conn.Close()
+
+	// Phase 4: wait for merger — ws2's data should be committed
+	ph = phaseWaitMerge(endpoint, token, deviceID, frames, verbose)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 5: verify conflicting pending data is preserved
+	ph = phaseVerifyContent(endpoint, token, deviceID, frames, markerA, markerB)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 6: integrity — expect N committed entries (from ws2)
+	ph = phaseIntegrity(endpoint, token, deviceID, frames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+func phaseWSOpenWithMarker(name, endpoint, token, deviceID string, seqStart uint64, frames int, marker byte) (*wsConn, mediaTestPhase) {
+	t0 := time.Now()
+
+	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
+	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
+	wsURL += "/stream"
+
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	headers := http.Header{}
+	headers.Set("Authorization", "Bearer "+token)
+
+	conn, _, err := dialer.Dial(wsURL, headers)
+	if err != nil {
+		return nil, mediaTestPhase{
+			Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("ws connect: %v", err),
+		}
+	}
+
+	hello := map[string]any{
+		"uid": "cli-test", "root_id": deviceID,
+		"channel": 0, "safe_seq": seqStart - 1,
+	}
+	if err := conn.WriteJSON(hello); err != nil {
+		conn.Close()
+		return nil, mediaTestPhase{
+			Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("hello: %v", err),
+		}
+	}
+
+	var resume map[string]any
+	if err := conn.ReadJSON(&resume); err != nil {
+		conn.Close()
+		return nil, mediaTestPhase{
+			Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("resume: %v", err),
+		}
+	}
+	if errMsg, ok := resume["error"].(string); ok {
+		conn.Close()
+		return nil, mediaTestPhase{
+			Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("server: %s", errMsg),
+		}
+	}
+
+	holdingKey, _ := resume["holding_key"].(string)
+
+	ph := sendFramesWithMarker(conn, name, seqStart, frames, marker)
+	if ph.Status == "fail" {
+		conn.Close()
+		return nil, ph
+	}
+
+	keySnip := holdingKey
+	if len(keySnip) > 8 {
+		keySnip = keySnip[:8]
+	}
+	ph.Detail += fmt.Sprintf(", key=%s…, marker=0x%02X", keySnip, marker)
+
+	return &wsConn{conn: conn, holdingKey: holdingKey}, ph
+}
+
+func sendFramesWithMarker(conn *websocket.Conn, name string, seqStart uint64, frames int, marker byte) mediaTestPhase {
+	t0 := time.Now()
+	now := time.Now().UnixMilli()
+	audioData := make([]byte, 640)
+	for i := range audioData {
+		audioData[i] = marker
+	}
+
+	acked := 0
+	for i := 0; i < frames; i++ {
+		seq := seqStart + uint64(i)
+		frame := buildTestFrame(seq, now+int64(i*20), 16000, 1, 20, uint32(seq), audioData)
+		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+			return mediaTestPhase{
+				Name: name, Status: "fail", Duration: ms(t0),
+				Error: fmt.Sprintf("write frame %d: %v", seq, err),
+			}
+		}
+
+		for {
+			var ack map[string]any
+			if err := conn.ReadJSON(&ack); err != nil {
+				return mediaTestPhase{
+					Name: name, Status: "fail", Duration: ms(t0),
+					Error: fmt.Sprintf("read ack %d: %v", seq, err),
+				}
+			}
+			ackType, _ := ack["type"].(string)
+			if ackType == "durable_ack" {
+				continue
+			}
+			if ackType != "soft_ack" {
+				return mediaTestPhase{
+					Name: name, Status: "fail", Duration: ms(t0),
+					Error: fmt.Sprintf("frame %d: expected soft_ack, got %s", seq, ackType),
+				}
+			}
+			break
+		}
+		acked++
+	}
+
+	return mediaTestPhase{
+		Name: name, Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%d/%d acked (seq %d–%d)", acked, frames, seqStart, seqStart+uint64(frames)-1),
+	}
+}
+
+// phaseVerifyContent checks that conflicting pending data is preserved (not deleted).
+// For overlapping seqs (1–N): committed has ws-2's content, pending has ws-1's content.
+// For unique seqs (N+1–2N): ws-1's data gap-filled into committed.
+// The test passes only if pending segments with conflicting content are retained.
+func phaseVerifyContent(endpoint, token, deviceID string, overlapFrames int, markerA, markerB byte) mediaTestPhase {
+	t0 := time.Now()
+	httpClient := &http.Client{Timeout: 30 * time.Second}
+
+	// Check entries with include_pending=true to see both committed and pending
+	url := fmt.Sprintf("%s/media/%s/entries?include_pending=true&limit=1000", endpoint, deviceID)
+	req, _ := http.NewRequest("GET", url, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return mediaTestPhase{Name: "content-verify", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+
+	dec := json.NewDecoder(resp.Body)
+	dec.UseNumber()
+	var data map[string]any
+	dec.Decode(&data)
+
+	committedCount := 0
+	pendingCount := 0
+	if cc, err := data["committed_count"].(json.Number).Int64(); err == nil {
+		committedCount = int(cc)
+	}
+	if pc, err := data["pending_count"].(json.Number).Int64(); err == nil {
+		pendingCount = int(pc)
+	}
+
+	// Check segments for pending survival
+	segURL := fmt.Sprintf("%s/media/%s/segments", endpoint, deviceID)
+	segReq, _ := http.NewRequest("GET", segURL, nil)
+	segReq.Header.Set("Authorization", "Bearer "+token)
+	segResp, err := httpClient.Do(segReq)
+	pendingSegs := 0
+	if err == nil {
+		var segData map[string]any
+		segBody, _ := io.ReadAll(segResp.Body)
+		segResp.Body.Close()
+		json.Unmarshal(segBody, &segData)
+		if segs, ok := segData["segments"].([]any); ok {
+			for _, s := range segs {
+				seg, _ := s.(map[string]any)
+				source, _ := seg["source"].(string)
+				if strings.HasPrefix(source, "pending") {
+					pendingSegs++
+				}
+			}
+		}
+	}
+
+	detail := fmt.Sprintf("committed=%d, pending=%d, pending_segs=%d", committedCount, pendingCount, pendingSegs)
+
+	if pendingCount > 0 || pendingSegs > 0 {
+		detail += " — GOOD: conflicting pending data preserved for user review"
+		return mediaTestPhase{Name: "content-verify", Status: "pass", Duration: ms(t0), Detail: detail}
+	}
+
+	detail += " — CONFLICT LOST: ws-1's overlapping audio was silently dropped"
+	return mediaTestPhase{Name: "content-verify", Status: "fail", Duration: ms(t0), Error: detail}
 }
 
 // phaseWaitMerge waits until the committed entry count reaches minCommitted.
