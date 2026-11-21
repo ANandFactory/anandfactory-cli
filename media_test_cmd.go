@@ -80,9 +80,12 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	if scenario == "" {
 		scenario = "basic"
 	}
-	validScenarios := map[string]bool{"basic": true, "realistic": true, "concurrent": true, "takeover": true}
+	validScenarios := map[string]bool{
+		"basic": true, "realistic": true, "concurrent": true, "takeover": true,
+		"reconnect": true, "interleave": true, "burst": true,
+	}
 	if !validScenarios[scenario] {
-		return fmt.Errorf("--scenario must be basic, realistic, concurrent, or takeover")
+		return fmt.Errorf("--scenario must be basic, realistic, concurrent, takeover, reconnect, interleave, or burst")
 	}
 	if frames < 1 || frames > 1000 {
 		return fmt.Errorf("--frames must be 1-1000")
@@ -121,6 +124,12 @@ func cmdSvcMediaTest(c *client, args []string) error {
 		return runConcurrentScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	case "takeover":
 		return runTakeoverScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
+	case "reconnect":
+		return runReconnectScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
+	case "interleave":
+		return runInterleaveScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
+	case "burst":
+		return runBurstScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	default:
 		return runBasicScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	}
@@ -363,6 +372,199 @@ func runTakeoverScenario(c *client, result *mediaTestReport, endpoint, token, de
 	printPhase(c, ph, verbose)
 
 	// Phase 9: integrity check
+	ph = phaseIntegrity(endpoint, token, deviceID, totalFrames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+// runReconnectScenario simulates Bluetooth drop + replay.
+// Real-world: user is recording, BT drops, phone reconnects after a few seconds.
+// The app didn't get durable_ack for the last N chunks, so it replays them.
+// The gap-fill merger must deduplicate: skip chunks already in committed,
+// only promote truly new data.
+//
+// Timeline:
+//   ws-1 streams seq 1–10 → ws-1 disconnects → merger promotes to committed
+//   → ws-2 reconnects, replays seq 8–10 (overlap) + sends new seq 11–15
+//   → ws-2 disconnects → merger gap-fills only 11–15, skips 8–10
+//   → verify: exactly 15 unique entries, no duplicates
+func runReconnectScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+	// Phase 1: ws-1 streams a full session
+	ws1, ph := phaseWSOpen("ws-1", endpoint, token, deviceID, 1, frames*2)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+	firstSessionEnd := uint64(frames * 2)
+
+	// Phase 2: ws-1 disconnects (simulates BT drop)
+	ws1.conn.WriteMessage(websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	ws1.conn.Close()
+
+	// Phase 3: wait for merger to promote ws-1's data to committed
+	ph = phaseWaitMerge(endpoint, token, deviceID, frames*2, verbose)
+	ph.Name = "merge-1"
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 4: ws-2 reconnects and replays the last N chunks (overlap)
+	// Replays the last `frames` seqs that ws-1 sent, plus `frames` new seqs
+	replayStart := firstSessionEnd - uint64(frames) + 1 // overlap region
+	newEnd := firstSessionEnd + uint64(frames)
+	totalReplay := int(newEnd - replayStart + 1)
+	ws2, ph := phaseWSOpen("ws-2-replay", endpoint, token, deviceID, replayStart, totalReplay)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ws2 != nil {
+		ws2.conn.WriteMessage(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+		ws2.conn.Close()
+	}
+
+	// Phase 5: wait for merger — should gap-fill only new seqs, skip duplicates
+	expectedTotal := int(newEnd) // seq 1 through newEnd
+	ph = phaseWaitMerge(endpoint, token, deviceID, expectedTotal, verbose)
+	ph.Name = "merge-2"
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 6: retrieve — must have exactly expectedTotal unique entries
+	ph = phaseRetrieve(endpoint, token, deviceID, expectedTotal)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 7: integrity — unique LSNs, no duplicate chunk_seqs
+	ph = phaseIntegrity(endpoint, token, deviceID, expectedTotal)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+// runInterleaveScenario simulates live recording while background-syncing old data.
+// Real-world: user is recording a conversation (live WS stream) while the app
+// simultaneously uploads yesterday's offline recordings via HTTP sync. Both hit
+// the same device_id but carry different chunk_seq ranges.
+//
+// Timeline:
+//   ws-1 starts live stream (seq 1–5, keeps open)
+//   → offline sync uploads old data (seq 100–109, different range)
+//   → ws-1 sends more live frames (seq 6–10)
+//   → offline sync uploads another old batch (seq 110–119)
+//   → ws-1 disconnects
+//   → verify: all 30 entries present, both live + offline ranges
+func runInterleaveScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+	// Phase 1: ws-1 starts live stream
+	ws1, ph := phaseWSOpen("live-1", endpoint, token, deviceID, 1, frames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// Phase 2: offline sync uploads old recordings (high seq range, no overlap)
+	offlineBase := uint64(1000)
+	ph = phaseOfflineSync(endpoint, token, deviceID, offlineBase, frames*2)
+	ph.Name = "old-sync-1"
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 3: ws-1 continues live stream
+	livePh := sendFramesOnConn(ws1.conn, "live-2", uint64(frames)+1, frames)
+	result.Phases = append(result.Phases, livePh)
+	printPhase(c, livePh, verbose)
+
+	// Phase 4: another offline batch (concurrent with live connection)
+	offlineBase2 := offlineBase + uint64(frames*2)
+	ph = phaseOfflineSync(endpoint, token, deviceID, offlineBase2, frames*2)
+	ph.Name = "old-sync-2"
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 5: ws-1 disconnects
+	ws1.conn.WriteMessage(websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	ws1.conn.Close()
+
+	// Total: frames*2 (live) + frames*4 (offline)
+	totalFrames := frames*2 + frames*4
+	ph = phaseRetrieve(endpoint, token, deviceID, totalFrames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	ph = phaseIntegrity(endpoint, token, deviceID, totalFrames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+// runBurstScenario simulates a large offline batch with retry.
+// Real-world: app was offline for hours, tries to sync 50 chunks at once.
+// Network is flaky — first request times out on the client side (but server
+// actually received and committed the data). App retries the entire batch.
+// The second upload must not create duplicate entries.
+//
+// Timeline:
+//   offline sync: 50 chunks (seq 1–50) → committed
+//   → offline sync: same 50 chunks again (retry) → server acks but gap-fill skips all
+//   → offline sync: 20 new chunks (seq 51–70)
+//   → verify: exactly 70 unique entries, no duplicates
+func runBurstScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+	// Use larger batches for burst: 10x the frame count (min 50)
+	batchSize := frames * 10
+	if batchSize < 50 {
+		batchSize = 50
+	}
+
+	// Phase 1: large offline batch
+	ph := phaseOfflineSync(endpoint, token, deviceID, 1, batchSize)
+	ph.Name = "batch-1"
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// Phase 2: wait for data to be committed
+	ph = phaseWaitMerge(endpoint, token, deviceID, batchSize, verbose)
+	ph.Name = "commit-wait"
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 3: retry the EXACT same batch (simulates client-side timeout retry)
+	ph = phaseOfflineSync(endpoint, token, deviceID, 1, batchSize)
+	ph.Name = "batch-retry"
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 4: new data after the retry
+	newBatch := frames * 4
+	if newBatch < 20 {
+		newBatch = 20
+	}
+	ph = phaseOfflineSync(endpoint, token, deviceID, uint64(batchSize)+1, newBatch)
+	ph.Name = "batch-new"
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 5: wait for all data
+	totalFrames := batchSize + newBatch
+	ph = phaseWaitMerge(endpoint, token, deviceID, totalFrames, verbose)
+	ph.Name = "final-wait"
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 6: retrieve
+	ph = phaseRetrieve(endpoint, token, deviceID, totalFrames)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 7: integrity — the critical check: no duplicate chunk_seqs despite retry
 	ph = phaseIntegrity(endpoint, token, deviceID, totalFrames)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
