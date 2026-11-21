@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"mime/multipart"
 	"net/url"
 	"os"
 	"sort"
@@ -4318,7 +4316,7 @@ func cmdTaskLogs(c *client, id string) error {
 
 func cmdSvcMedia(c *client, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks {list|create|get|metrics|delete}, sync, stream, test")
+		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks, sync, stream, download, playback, hls, export, pending, test")
 	}
 	switch args[0] {
 	case "devices":
@@ -4510,7 +4508,7 @@ func cmdSvcMedia(c *client, args []string) error {
 
 	case "sync":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: services media sync {hello|chunks|durable-ack} --root-id <root_id>")
+			return fmt.Errorf("usage: services media sync {hello|chunks} --root-id <root_id>")
 		}
 		switch args[1] {
 		case "hello":
@@ -4530,62 +4528,34 @@ func cmdSvcMedia(c *client, args []string) error {
 			}
 			c.printResult(data)
 			return nil
-		case "durable-ack":
-			rootID := ""
+		case "chunks":
+			rootID, b64data := "", ""
 			for i := 2; i < len(args)-1; i += 2 {
 				switch args[i] {
 				case "--root-id":
 					rootID = args[i+1]
+				case "--data":
+					b64data = args[i+1]
 				}
 			}
-			if rootID == "" {
-				return fmt.Errorf("usage: services media sync durable-ack --root-id <root_id>")
+			if rootID == "" || b64data == "" {
+				return fmt.Errorf("usage: services media sync chunks --root-id <root_id> --data <base64>")
 			}
-			data, err := c.post("/services/media/sync/durable-ack", map[string]any{"root_id": rootID, "chunk_seqs": []int{}})
-			if err != nil {
-				return err
-			}
-			c.printResult(data)
-			return nil
-		case "files":
-			rootID, codec, filePath := "", "opus", ""
-			for i := 2; i < len(args)-1; i += 2 {
-				switch args[i] {
-				case "--root-id":
-					rootID = args[i+1]
-				case "--codec":
-					codec = args[i+1]
-				case "--file":
-					filePath = args[i+1]
-				}
-			}
-			if rootID == "" || filePath == "" {
-				return fmt.Errorf("usage: services media sync files --root-id <root_id> --file <path> [--codec <codec>]")
-			}
-			fileData, err := os.ReadFile(filePath)
-			if err != nil {
-				return fmt.Errorf("read file: %w", err)
-			}
-			body := &bytes.Buffer{}
-			w := multipart.NewWriter(body)
-			w.WriteField("root_id", rootID)
-			w.WriteField("codec", codec)
-			w.WriteField("sample_rate", "16000")
-			w.WriteField("chunk_seq", "1")
-			part, err := w.CreateFormFile("file", filePath)
-			if err != nil {
-				return fmt.Errorf("create form: %w", err)
-			}
-			part.Write(fileData)
-			w.Close()
-			data, err := c.postMultipart("/services/media/sync/files", w.FormDataContentType(), body)
+			data, err := c.post("/services/media/sync/chunks", map[string]any{
+				"root_id": rootID,
+				"chunks": []map[string]any{{
+					"chunk_seq": 1, "media_type": 0, "codec": 0,
+					"sample_rate": 16000, "channels": 1, "duration_ms": 20,
+					"data": b64data,
+				}},
+			})
 			if err != nil {
 				return err
 			}
 			c.printResult(data)
 			return nil
 		default:
-			return fmt.Errorf("unknown sync subcommand: %s (hello, chunks, files, durable-ack)", args[1])
+			return fmt.Errorf("unknown sync subcommand: %s (hello, chunks)", args[1])
 		}
 
 	case "stream":
@@ -4653,6 +4623,177 @@ func cmdSvcMedia(c *client, args []string) error {
 		}
 		fmt.Printf("Streaming %d bytes\n", len(data))
 		return nil
+
+	case "hls":
+		rootID, from, to := "", "", ""
+		for i := 1; i < len(args)-1; i += 2 {
+			switch args[i] {
+			case "--root-id":
+				rootID = args[i+1]
+			case "--from":
+				from = args[i+1]
+			case "--to":
+				to = args[i+1]
+			}
+		}
+		if rootID == "" {
+			return fmt.Errorf("usage: services media hls --root-id <root_id> [--from <ms>] [--to <ms>]")
+		}
+		path := fmt.Sprintf("/services/media/hls/playlist?root_id=%s", rootID)
+		if from != "" {
+			path += "&from=" + from
+		}
+		if to != "" {
+			path += "&to=" + to
+		}
+		data, err := c.get(path)
+		if err != nil {
+			return err
+		}
+		fmt.Print(string(data))
+		return nil
+
+	case "export":
+		if len(args) < 2 {
+			return fmt.Errorf("subcommand required: create, status, download")
+		}
+		switch args[1] {
+		case "create":
+			rootID, from, to, format, source := "", "", "", "wav", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--from":
+					from = args[i+1]
+				case "--to":
+					to = args[i+1]
+				case "--format":
+					format = args[i+1]
+				case "--source":
+					source = args[i+1]
+				}
+			}
+			if rootID == "" {
+				return fmt.Errorf("usage: services media export create --root-id <root_id> [--from <ms>] [--to <ms>] [--format wav|mp3] [--source <source>]")
+			}
+			payload := map[string]any{"root_id": rootID, "format": format}
+			if from != "" {
+				if v, err := strconv.ParseInt(from, 10, 64); err == nil {
+					payload["from"] = v
+				}
+			}
+			if to != "" {
+				if v, err := strconv.ParseInt(to, 10, 64); err == nil {
+					payload["to"] = v
+				}
+			}
+			if source != "" {
+				payload["source"] = source
+			}
+			data, err := c.post("/services/media/export", payload)
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		case "status":
+			rootID, taskID := "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--task-id":
+					taskID = args[i+1]
+				}
+			}
+			if rootID == "" || taskID == "" {
+				return fmt.Errorf("usage: services media export status --root-id <root_id> --task-id <task_id>")
+			}
+			data, err := c.get(fmt.Sprintf("/services/media/export/status?root_id=%s&task_id=%s", rootID, taskID))
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		case "download":
+			rootID, taskID, output := "", "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--task-id":
+					taskID = args[i+1]
+				case "--output":
+					output = args[i+1]
+				}
+			}
+			if rootID == "" || taskID == "" {
+				return fmt.Errorf("usage: services media export download --root-id <root_id> --task-id <task_id> [--output <file>]")
+			}
+			data, err := c.get(fmt.Sprintf("/services/media/export/download?root_id=%s&task_id=%s", rootID, taskID))
+			if err != nil {
+				return err
+			}
+			if output != "" {
+				if err := os.WriteFile(output, data, 0644); err != nil {
+					return fmt.Errorf("write file: %w", err)
+				}
+				fmt.Printf("Saved %d bytes to %s\n", len(data), output)
+			} else {
+				fmt.Printf("Downloaded %d bytes\n", len(data))
+			}
+			return nil
+		default:
+			return fmt.Errorf("unknown subcommand: services media export %s", args[1])
+		}
+
+	case "pending":
+		if len(args) < 2 {
+			return fmt.Errorf("subcommand required: delete, promote")
+		}
+		switch args[1] {
+		case "delete", "rm":
+			rootID, key := "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--key":
+					key = args[i+1]
+				}
+			}
+			if rootID == "" || key == "" {
+				return fmt.Errorf("usage: services media pending delete --root-id <root_id> --key <holding_key>")
+			}
+			data, err := c.del(fmt.Sprintf("/services/media/pending?root_id=%s&key=%s", rootID, key))
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		case "promote":
+			rootID, key := "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--key":
+					key = args[i+1]
+				}
+			}
+			if rootID == "" || key == "" {
+				return fmt.Errorf("usage: services media pending promote --root-id <root_id> --key <holding_key>")
+			}
+			data, err := c.post(fmt.Sprintf("/services/media/pending/promote?root_id=%s&key=%s", rootID, key), nil)
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		default:
+			return fmt.Errorf("unknown subcommand: services media pending %s", args[1])
+		}
 
 	case "test":
 		return cmdSvcMediaTest(c, args[1:])
