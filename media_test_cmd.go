@@ -38,6 +38,8 @@ type mediaTestReport struct {
 	Links    map[string]string `json:"links,omitempty"`
 }
 
+var allScenarios = []string{"basic", "realistic", "file-upload", "takeover", "reconnect", "concurrent", "interleave", "burst", "collision"}
+
 func cmdSvcMediaTest(c *client, args []string) error {
 	var session, deviceSerial, programID, scenario string
 	frames := 5
@@ -76,23 +78,177 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	}
 
 	if session == "" && deviceSerial == "" && programID == "" {
-		return fmt.Errorf("usage: services media test --session <token> [--scenario basic|realistic|concurrent]\n       services media test --device-serial <serial> [--program-id <id>] [--scenario basic|realistic|concurrent] [--frames N] [--verbose]")
+		return fmt.Errorf("usage: services media test --session <token> [--scenario basic|realistic|file-upload|all]\n       services media test --device-serial <serial> [--program-id <id>] [--scenario ...] [--frames N] [--verbose]")
 	}
 	if scenario == "" {
 		scenario = "basic"
-	}
-	validScenarios := map[string]bool{
-		"basic": true, "realistic": true, "concurrent": true, "takeover": true,
-		"reconnect": true, "interleave": true, "burst": true, "collision": true,
-		"file-upload": true,
-	}
-	if !validScenarios[scenario] {
-		return fmt.Errorf("--scenario must be basic, realistic, concurrent, takeover, reconnect, interleave, burst, collision, or file-upload")
 	}
 	if frames < 1 || frames > 1000 {
 		return fmt.Errorf("--frames must be 1-1000")
 	}
 
+	// Resolve scenario list: "all" or comma-separated
+	scenarios := resolveScenarios(scenario)
+	if scenarios == nil {
+		return fmt.Errorf("--scenario must be basic, realistic, concurrent, takeover, reconnect, interleave, burst, collision, file-upload, all, or comma-separated")
+	}
+
+	if len(scenarios) > 1 {
+		return runParallelScenarios(c, scenarios, session, deviceSerial, programID, frames, verbose)
+	}
+
+	return runSingleScenario(c, scenarios[0], session, deviceSerial, programID, frames, verbose)
+}
+
+func resolveScenarios(input string) []string {
+	valid := map[string]bool{
+		"basic": true, "realistic": true, "concurrent": true, "takeover": true,
+		"reconnect": true, "interleave": true, "burst": true, "collision": true,
+		"file-upload": true,
+	}
+	if input == "all" {
+		return allScenarios
+	}
+	parts := strings.Split(input, ",")
+	var out []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if !valid[p] {
+			return nil
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func runParallelScenarios(c *client, scenarios []string, session, deviceSerial, programID string, frames int, verbose bool) error {
+	type scenarioResult struct {
+		scenario string
+		report   mediaTestReport
+		err      error
+	}
+
+	results := make([]scenarioResult, len(scenarios))
+	var wg sync.WaitGroup
+	start := time.Now()
+
+	if !c.jsonOutput {
+		fmt.Printf("\nservices media test — %d scenarios in parallel (%d frames/phase)\n\n", len(scenarios), frames)
+	}
+
+	for i, sc := range scenarios {
+		wg.Add(1)
+		go func(idx int, name string) {
+			defer wg.Done()
+			// Each scenario gets its own device ID
+			deviceID := fmt.Sprintf("test-%d-%s", time.Now().UnixNano()/1e6, name)
+			scStart := time.Now()
+			result := mediaTestReport{DeviceID: deviceID, Scenario: name}
+
+			var sessToken, mediaEndpoint string
+			if session != "" {
+				sessToken = session
+				mediaEndpoint = c.sdk.BaseURL()
+			} else {
+				var ph mediaTestPhase
+				sessToken, mediaEndpoint, ph = phaseSession(c, deviceSerial, programID)
+				if ph.Status == "fail" {
+					result.Phases = append(result.Phases, ph)
+					results[idx] = scenarioResult{scenario: name, report: result, err: fmt.Errorf("session failed")}
+					return
+				}
+			}
+			result.Endpoint = mediaEndpoint
+
+			runScenario(&result, name, mediaEndpoint, sessToken, deviceID, frames, scStart)
+			results[idx] = scenarioResult{scenario: name, report: result}
+		}(i, sc)
+	}
+
+	wg.Wait()
+
+	// Print results
+	totalPassed, totalFailed, totalTests := 0, 0, 0
+	for _, r := range results {
+		rpt := r.report
+		passed, failed := 0, 0
+		for _, ph := range rpt.Phases {
+			if ph.Status == "pass" {
+				passed++
+			} else if ph.Status == "fail" {
+				failed++
+			}
+		}
+		totalPassed += passed
+		totalFailed += failed
+		totalTests += len(rpt.Phases)
+
+		if c.jsonOutput {
+			continue
+		}
+
+		status := "PASS"
+		if failed > 0 {
+			status = "FAIL"
+		}
+		fmt.Printf("  %-14s %s  %d/%d", r.scenario, status, passed, passed+failed)
+		if verbose {
+			for _, ph := range rpt.Phases {
+				if ph.Status == "fail" {
+					fmt.Printf("  [%s: %s]", ph.Name, ph.Error)
+				}
+			}
+		}
+		fmt.Println()
+	}
+
+	if c.jsonOutput {
+		allReports := make([]mediaTestReport, len(results))
+		for i, r := range results {
+			allReports[i] = r.report
+		}
+		out, _ := json.MarshalIndent(allReports, "", "  ")
+		fmt.Println(string(out))
+	} else {
+		elapsed := float64(time.Since(start).Milliseconds()) / 1000
+		fmt.Println()
+		if totalFailed == 0 {
+			fmt.Printf("  %d/%d passed across %d scenarios (%.1fs)\n\n", totalPassed, totalTests, len(scenarios), elapsed)
+		} else {
+			fmt.Printf("  %d/%d passed, %d failed across %d scenarios (%.1fs)\n\n", totalPassed, totalTests, totalFailed, len(scenarios), elapsed)
+		}
+	}
+
+	if totalFailed > 0 {
+		return fmt.Errorf("%d test(s) failed", totalFailed)
+	}
+	return nil
+}
+
+func runScenario(result *mediaTestReport, name, endpoint, token, deviceID string, frames int, start time.Time) {
+	switch name {
+	case "realistic":
+		runRealisticScenario(nil, result, endpoint, token, deviceID, frames, false, start)
+	case "concurrent":
+		runConcurrentScenario(nil, result, endpoint, token, deviceID, frames, false, start)
+	case "takeover":
+		runTakeoverScenario(nil, result, endpoint, token, deviceID, frames, false, start)
+	case "reconnect":
+		runReconnectScenario(nil, result, endpoint, token, deviceID, frames, false, start)
+	case "interleave":
+		runInterleaveScenario(nil, result, endpoint, token, deviceID, frames, false, start)
+	case "burst":
+		runBurstScenario(nil, result, endpoint, token, deviceID, frames, false, start)
+	case "collision":
+		runCollisionScenario(nil, result, endpoint, token, deviceID, frames, false, start)
+	case "file-upload":
+		runFileUploadScenario(nil, result, endpoint, token, deviceID, false, start)
+	default:
+		runBasicScenario(nil, result, endpoint, token, deviceID, frames, false, start)
+	}
+}
+
+func runSingleScenario(c *client, scenario, session, deviceSerial, programID string, frames int, verbose bool) error {
 	deviceID := fmt.Sprintf("test-%d", time.Now().Unix())
 	start := time.Now()
 	result := mediaTestReport{DeviceID: deviceID, Scenario: scenario}
@@ -101,7 +257,6 @@ func cmdSvcMediaTest(c *client, args []string) error {
 		fmt.Printf("\nservices media test — %s (%d frames/phase)\n\n", scenario, frames)
 	}
 
-	// Phase 1: Session
 	var sessToken, mediaEndpoint string
 	var ph mediaTestPhase
 
@@ -1408,7 +1563,10 @@ func finishTest(c *client, result *mediaTestReport, start time.Time) error {
 	}
 
 	if result.Endpoint != "" && result.DeviceID != "" {
-		platformURL := c.sdk.BaseURL()
+		platformURL := result.Endpoint
+		if c != nil {
+			platformURL = c.sdk.BaseURL()
+		}
 		if strings.Contains(platformURL, "media.") {
 			platformURL = strings.Replace(platformURL, "media.", "platform.", 1)
 		}
@@ -1419,6 +1577,10 @@ func finishTest(c *client, result *mediaTestReport, start time.Time) error {
 			"segments": fmt.Sprintf("%s/media/%s/segments", result.Endpoint, result.DeviceID),
 			"hls":      fmt.Sprintf("%s/media/%s/hls/playlist.m3u8", result.Endpoint, result.DeviceID),
 		}
+	}
+
+	if c == nil {
+		return nil
 	}
 
 	if c.jsonOutput {
@@ -1447,7 +1609,7 @@ func finishTest(c *client, result *mediaTestReport, start time.Time) error {
 }
 
 func printPhase(c *client, ph mediaTestPhase, verbose bool) {
-	if c.jsonOutput {
+	if c == nil || c.jsonOutput {
 		return
 	}
 
