@@ -598,8 +598,8 @@ func runReconnectScenario(c *client, result *mediaTestReport, endpoint, token, d
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
-	// Phase 7: integrity — unique LSNs, no duplicate chunk_seqs
-	ph = phaseIntegrity(endpoint, token, deviceID, expectedTotal)
+	// Phase 7: integrity — unique LSNs, no duplicate chunk_seqs (committed-only after merge)
+	ph = phaseIntegrityCommittedOnly(endpoint, token, deviceID, expectedTotal)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
@@ -932,11 +932,15 @@ func phaseVerifyContent(endpoint, token, deviceID string, overlapFrames int, mar
 
 	committedCount := 0
 	pendingCount := 0
-	if cc, err := data["committed_count"].(json.Number).Int64(); err == nil {
-		committedCount = int(cc)
+	if cc, ok := data["committed_count"].(json.Number); ok {
+		if v, err := cc.Int64(); err == nil {
+			committedCount = int(v)
+		}
 	}
-	if pc, err := data["pending_count"].(json.Number).Int64(); err == nil {
-		pendingCount = int(pc)
+	if pc, ok := data["pending_count"].(json.Number); ok {
+		if v, err := pc.Int64(); err == nil {
+			pendingCount = int(v)
+		}
 	}
 
 	// Check segments for pending survival
@@ -996,14 +1000,21 @@ func phaseWaitMerge(endpoint, token, deviceID string, minCommitted int, verbose 
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
 		var data map[string]any
-		json.Unmarshal(body, &data)
-		if entries, ok := data["entries"].([]any); ok {
-			if len(entries) >= minCommitted {
-				return mediaTestPhase{
-					Name: "merge-wait", Status: "pass", Duration: ms(t0),
-					Detail: fmt.Sprintf("%d committed entries after %d polls (stale-key data promoted)", len(entries), poll),
-				}
+		dec.Decode(&data)
+
+		committedCount := 0
+		if cc, ok := data["committed_count"].(json.Number); ok {
+			v, _ := cc.Int64()
+			committedCount = int(v)
+		}
+
+		if committedCount >= minCommitted {
+			return mediaTestPhase{
+				Name: "merge-wait", Status: "pass", Duration: ms(t0),
+				Detail: fmt.Sprintf("%d committed entries after %d polls (stale-key data promoted)", committedCount, poll),
 			}
 		}
 		time.Sleep(5 * time.Second)
