@@ -1247,81 +1247,47 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 	}
 }
 
-// phaseOfflineSync simulates the device uploading cached audio via HTTP batch sync.
+// phaseOfflineSync simulates offline file upload — generates a WAV and uploads via /upload.
 func phaseOfflineSync(endpoint, token, deviceID string, seqStart uint64, frames int) mediaTestPhase {
 	t0 := time.Now()
-	httpClient := &http.Client{Timeout: 30 * time.Second}
 
-	now := time.Now().UnixMilli()
-	audioData := make([]byte, 640)
-	for i := range audioData {
-		audioData[i] = byte(i % 256)
-	}
+	durMs := int64(frames) * 20
+	recordedAt := time.Now().Add(-10 * time.Minute).UnixMilli()
+	wav := generateWAV(time.Duration(durMs) * time.Millisecond)
 
-	chunks := make([]map[string]any, frames)
-	for i := 0; i < frames; i++ {
-		seq := seqStart + uint64(i)
-		chunks[i] = map[string]any{
-			"chunk_seq":    seq,
-			"root_at":      now + int64(i*20),
-			"relay_at":     now + int64(i*20),
-			"media_type":   0,
-			"codec":        0,
-			"sample_rate":  16000,
-			"channels":     1,
-			"duration_ms":  20,
-			"live_ordinal": seq,
-			"data":         audioData,
-		}
-	}
-
-	reqBody := map[string]any{
-		"uid":     "cli-test",
-		"root_id": deviceID,
-		"chunks":  chunks,
-	}
-
-	jsonBody, _ := json.Marshal(reqBody)
-	url := endpoint + "/sync/chunks"
-	req, _ := http.NewRequest("POST", url, bytes.NewReader(jsonBody))
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := httpClient.Do(req)
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	part, err := w.CreateFormFile("file", "offline-recording.wav")
 	if err != nil {
-		return mediaTestPhase{
-			Name: "offline", Status: "fail", Duration: ms(t0),
-			Error: fmt.Sprintf("sync: %v", err),
-		}
+		return mediaTestPhase{Name: "offline", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	part.Write(wav)
+	w.WriteField("recorded_at", strconv.FormatInt(recordedAt, 10))
+	w.Close()
 
-	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK {
-		return mediaTestPhase{
-			Name: "offline", Status: "fail", Duration: ms(t0),
-			Error: fmt.Sprintf("sync: HTTP %d — %s", resp.StatusCode, string(body)),
-		}
+	url := fmt.Sprintf("%s/media/%s/upload", endpoint, deviceID)
+	req, _ := http.NewRequest("POST", url, &body)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+
+	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+	if err != nil {
+		return mediaTestPhase{Name: "offline", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("upload: %v", err)}
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != 200 {
+		return mediaTestPhase{Name: "offline", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("upload: HTTP %d — %s", resp.StatusCode, string(respBody))}
 	}
 
-	var syncResp map[string]any
-	json.Unmarshal(body, &syncResp)
-
-	acked := 0
-	if sa, ok := syncResp["soft_ack"].([]any); ok {
-		acked = len(sa)
-	}
-
-	if acked < frames {
-		return mediaTestPhase{
-			Name: "offline", Status: "fail", Duration: ms(t0),
-			Error: fmt.Sprintf("sync acked %d/%d", acked, frames),
-		}
-	}
+	var result map[string]any
+	json.Unmarshal(respBody, &result)
+	entries := int(result["entries"].(float64))
 
 	return mediaTestPhase{
 		Name: "offline", Status: "pass", Duration: ms(t0),
-		Detail: fmt.Sprintf("%d/%d synced (seq %d–%d)", acked, frames, seqStart, seqStart+uint64(frames)-1),
+		Detail: fmt.Sprintf("%d entries uploaded (%dms WAV)", entries, durMs),
 	}
 }
 
@@ -1336,7 +1302,7 @@ func phaseRetrieve(endpoint, token, deviceID string, expectedFrames int) mediaTe
 
 	for time.Now().Before(deadline) {
 		attempt++
-		url := fmt.Sprintf("%s/media/%s/entries?limit=1000", endpoint, deviceID)
+		url := fmt.Sprintf("%s/media/%s/entries?limit=1000&include_pending=true", endpoint, deviceID)
 		req, _ := http.NewRequest("GET", url, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 
@@ -1442,8 +1408,12 @@ func finishTest(c *client, result *mediaTestReport, start time.Time) error {
 	}
 
 	if result.Endpoint != "" && result.DeviceID != "" {
+		platformURL := c.sdk.BaseURL()
+		if strings.Contains(platformURL, "media.") {
+			platformURL = strings.Replace(platformURL, "media.", "platform.", 1)
+		}
 		result.Links = map[string]string{
-			"portal":   fmt.Sprintf("%s/#services/media/%s", c.sdk.BaseURL(), result.DeviceID),
+			"portal":   fmt.Sprintf("%s/#services/media/%s", platformURL, result.DeviceID),
 			"status":   fmt.Sprintf("%s/status/%s", result.Endpoint, result.DeviceID),
 			"entries":  fmt.Sprintf("%s/media/%s/entries?limit=100", result.Endpoint, result.DeviceID),
 			"segments": fmt.Sprintf("%s/media/%s/segments", result.Endpoint, result.DeviceID),
