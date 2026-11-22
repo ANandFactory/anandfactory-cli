@@ -654,7 +654,7 @@ func phaseWSOpenWithMarker(name, endpoint, token, deviceID string, seqStart uint
 
 	hello := map[string]any{
 		"uid": "cli-test", "root_id": deviceID,
-		"channel": 0, "safe_seq": seqStart - 1,
+		"lane": 0, "safe_seq": seqStart - 1,
 	}
 	if err := conn.WriteJSON(hello); err != nil {
 		conn.Close()
@@ -881,7 +881,7 @@ func phaseWSOpen(name, endpoint, token, deviceID string, seqStart uint64, frames
 
 	hello := map[string]any{
 		"uid": "cli-test", "root_id": deviceID,
-		"channel": 0, "safe_seq": seqStart - 1,
+		"lane": 0, "safe_seq": seqStart - 1,
 	}
 	if err := conn.WriteJSON(hello); err != nil {
 		conn.Close()
@@ -1169,7 +1169,7 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 	hello := map[string]any{
 		"uid":      "cli-test",
 		"root_id":  deviceID,
-		"channel":  0,
+		"lane":  0,
 		"safe_seq": seqStart - 1,
 	}
 	if err := conn.WriteJSON(hello); err != nil {
