@@ -784,8 +784,9 @@ func runCollisionScenario(c *client, result *mediaTestReport, endpoint, token, d
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
-	// Phase 6: integrity — expect N committed entries (from ws2)
-	ph = phaseIntegrity(endpoint, token, deviceID, frames)
+	// Phase 6: integrity — expect N committed entries (from ws2), committed-only
+	// (pending has ws-1's conflicting data verified by phaseVerifyContent above)
+	ph = phaseIntegrityCommittedOnly(endpoint, token, deviceID, frames)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
@@ -867,7 +868,8 @@ func sendFramesWithMarker(conn *websocket.Conn, name string, seqStart uint64, fr
 	acked := 0
 	for i := 0; i < frames; i++ {
 		seq := seqStart + uint64(i)
-		frame := buildTestFrame(seq, now+int64(i*20), 16000, 1, 20, uint32(seq), audioData)
+		rootAt := now + int64(seq)*20
+		frame := buildTestFrame(seq, rootAt, 16000, 1, 20, uint32(seq), audioData)
 		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
 			return mediaTestPhase{
 				Name: name, Status: "fail", Duration: ms(t0),
@@ -1095,7 +1097,9 @@ func sendFramesOnConn(conn *websocket.Conn, name string, seqStart uint64, frames
 	acked := 0
 	for i := 0; i < frames; i++ {
 		seq := seqStart + uint64(i)
-		frame := buildTestFrame(seq, now+int64(i*20), 16000, 1, 20, uint32(seq), audioData)
+		// Use seq-based rootAt so different phases always produce non-overlapping timestamps
+		rootAt := now + int64(seq)*20
+		frame := buildTestFrame(seq, rootAt, 16000, 1, 20, uint32(seq), audioData)
 		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
 			return mediaTestPhase{
 				Name: name, Status: "fail", Duration: ms(t0),
@@ -1135,12 +1139,24 @@ func sendFramesOnConn(conn *websocket.Conn, name string, seqStart uint64, frames
 
 // phaseIntegrity checks: unique monotonic LSNs, no duplicate chunk_seqs, zero pending segments.
 func phaseIntegrity(endpoint, token, deviceID string, expectedFrames int) mediaTestPhase {
+	return phaseIntegrityWithOpts(endpoint, token, deviceID, expectedFrames, true)
+}
+
+func phaseIntegrityCommittedOnly(endpoint, token, deviceID string, expectedFrames int) mediaTestPhase {
+	return phaseIntegrityWithOpts(endpoint, token, deviceID, expectedFrames, false)
+}
+
+func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int, includePending bool) mediaTestPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
 	// Check entries for unique LSNs and no duplicate seqs.
 	// Use json.Decoder with UseNumber to avoid float64 precision loss on large LSNs.
-	url := fmt.Sprintf("%s/media/%s/entries?limit=1000", endpoint, deviceID)
+	qp := ""
+	if includePending {
+		qp = "&include_pending=true"
+	}
+	url := fmt.Sprintf("%s/media/%s/entries?limit=1000%s", endpoint, deviceID, qp)
 	req, _ := http.NewRequest("GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 
