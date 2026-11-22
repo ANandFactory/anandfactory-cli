@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"sort"
 	"strconv"
@@ -83,9 +84,10 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	validScenarios := map[string]bool{
 		"basic": true, "realistic": true, "concurrent": true, "takeover": true,
 		"reconnect": true, "interleave": true, "burst": true, "collision": true,
+		"file-upload": true,
 	}
 	if !validScenarios[scenario] {
-		return fmt.Errorf("--scenario must be basic, realistic, concurrent, takeover, reconnect, interleave, burst, or collision")
+		return fmt.Errorf("--scenario must be basic, realistic, concurrent, takeover, reconnect, interleave, burst, collision, or file-upload")
 	}
 	if frames < 1 || frames > 1000 {
 		return fmt.Errorf("--frames must be 1-1000")
@@ -132,6 +134,8 @@ func cmdSvcMediaTest(c *client, args []string) error {
 		return runBurstScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	case "collision":
 		return runCollisionScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
+	case "file-upload":
+		return runFileUploadScenario(c, &result, mediaEndpoint, sessToken, deviceID, verbose, start)
 	default:
 		return runBasicScenario(c, &result, mediaEndpoint, sessToken, deviceID, frames, verbose, start)
 	}
@@ -1529,4 +1533,209 @@ func buildTestFrame(chunkSeq uint64, rootAt int64, sampleRate uint16, channels u
 	binary.LittleEndian.PutUint32(buf[1:5], crc)
 
 	return buf
+}
+
+// runFileUploadScenario tests file upload with overlap dedup.
+//
+//	Upload WAV-1 (3s, t=0–3s) → Upload WAV-2 (3s, t=2–5s, overlaps 1s)
+//	→ Verify entries: 0–2s from WAV-1, 2–5s from WAV-2 (newer wins in overlap)
+func runFileUploadScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, verbose bool, start time.Time) error {
+	baseTime := int64(1700300000000)
+
+	// Phase 1: upload WAV-1 (3s at t=0)
+	ph := phaseFileUpload("upload-wav-1", endpoint, token, deviceID, baseTime, 3*time.Second)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// Phase 2: upload WAV-2 (3s at t=2s — overlaps 1s)
+	ph = phaseFileUpload("upload-wav-2", endpoint, token, deviceID, baseTime+2000, 3*time.Second)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// Phase 3: verify entries with dedup
+	// WAV-1: 150 entries (3s / 20ms), WAV-2: 150 entries
+	// Without dedup: 300. With dedup: 250 (100 from WAV-1 at 0–2s + 150 from WAV-2 at 2–5s)
+	ph = phaseFileUploadVerify(endpoint, token, deviceID, baseTime, baseTime+5000, 250, baseTime+2000, baseTime+3000)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+func phaseFileUpload(name, endpoint, token, deviceID string, recordedAt int64, dur time.Duration) mediaTestPhase {
+	t0 := time.Now()
+
+	wav := generateWAV(dur)
+
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	part, err := w.CreateFormFile("file", "recording.wav")
+	if err != nil {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	part.Write(wav)
+	w.WriteField("recorded_at", strconv.FormatInt(recordedAt, 10))
+	w.Close()
+
+	url := fmt.Sprintf("%s/media/%s/upload", endpoint, deviceID)
+	req, _ := http.NewRequest("POST", url, &body)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+
+	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+	if err != nil {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != 200 {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(respBody))}
+	}
+
+	var result map[string]any
+	json.Unmarshal(respBody, &result)
+	entries := int(result["entries"].(float64))
+	durMs := int(result["duration_ms"].(float64))
+
+	return mediaTestPhase{
+		Name: name, Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%d entries, %dms", entries, durMs),
+	}
+}
+
+// phaseFileUploadVerify checks that entries are deduped correctly after two overlapping uploads.
+func phaseFileUploadVerify(endpoint, token, deviceID string, from, to int64, expectedTotal int, overlapFrom, overlapTo int64) mediaTestPhase {
+	t0 := time.Now()
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+
+	deadline := time.Now().Add(90 * time.Second)
+	interval := 3 * time.Second
+	attempt := 0
+	var lastCount int
+	var lastOverlap int
+
+	for time.Now().Before(deadline) {
+		attempt++
+		url := fmt.Sprintf("%s/media/%s/entries?from=%d&to=%d&limit=1000&include_pending=true", endpoint, deviceID, from, to)
+		req, _ := http.NewRequest("GET", url, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			time.Sleep(interval)
+			continue
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		if resp.StatusCode != 200 {
+			time.Sleep(interval)
+			continue
+		}
+
+		var data struct {
+			Entries []struct {
+				RootAt    int64 `json:"root_at"`
+				MediaType int   `json:"media_type"`
+			} `json:"entries"`
+		}
+		if err := json.Unmarshal(body, &data); err != nil {
+			time.Sleep(interval)
+			continue
+		}
+
+		audio := 0
+		overlapCount := 0
+		for _, e := range data.Entries {
+			if e.MediaType == 0 {
+				audio++
+				if e.RootAt >= overlapFrom && e.RootAt < overlapTo {
+					overlapCount++
+				}
+			}
+		}
+		lastCount = audio
+		lastOverlap = overlapCount
+
+		// Check: total audio entries should be ~expectedTotal (tolerance ±10%)
+		// and overlap zone should have ~50 entries per second (from newer upload only)
+		if audio >= expectedTotal-25 && audio <= expectedTotal+25 {
+			expectedOverlap := int((overlapTo - overlapFrom) / 20) // 50 per second
+			if overlapCount >= expectedOverlap-10 && overlapCount <= expectedOverlap+10 {
+				return mediaTestPhase{
+					Name: "verify-dedup", Status: "pass", Duration: ms(t0),
+					Detail: fmt.Sprintf("%d audio entries, %d in overlap zone (dedup OK, %d polls)", audio, overlapCount, attempt),
+				}
+			}
+		}
+
+		if attempt >= 2 {
+			interval = 5 * time.Second
+		}
+		time.Sleep(interval)
+	}
+
+	expectedOverlap := int((overlapTo - overlapFrom) / 20)
+	return mediaTestPhase{
+		Name: "verify-dedup", Status: "fail", Duration: ms(t0),
+		Error: fmt.Sprintf("expected ~%d audio entries (got %d), ~%d overlap (got %d) after %d polls", expectedTotal, lastCount, expectedOverlap, lastOverlap, attempt),
+	}
+}
+
+// generateWAV builds a PCM16 mono 16kHz WAV file of the given duration.
+func generateWAV(dur time.Duration) []byte {
+	sampleRate := uint32(16000)
+	channels := uint16(1)
+	bitsPerSample := uint16(16)
+	numSamples := uint32(dur.Seconds() * float64(sampleRate))
+	dataSize := numSamples * uint32(channels) * uint32(bitsPerSample/8)
+
+	var buf bytes.Buffer
+	// RIFF header
+	buf.WriteString("RIFF")
+	binary.Write(&buf, binary.LittleEndian, uint32(36+dataSize))
+	buf.WriteString("WAVE")
+	// fmt chunk
+	buf.WriteString("fmt ")
+	binary.Write(&buf, binary.LittleEndian, uint32(16))
+	binary.Write(&buf, binary.LittleEndian, uint16(1)) // PCM
+	binary.Write(&buf, binary.LittleEndian, channels)
+	binary.Write(&buf, binary.LittleEndian, sampleRate)
+	binary.Write(&buf, binary.LittleEndian, sampleRate*uint32(channels)*uint32(bitsPerSample/8))
+	binary.Write(&buf, binary.LittleEndian, channels*bitsPerSample/8)
+	binary.Write(&buf, binary.LittleEndian, bitsPerSample)
+	// data chunk
+	buf.WriteString("data")
+	binary.Write(&buf, binary.LittleEndian, dataSize)
+	// 440Hz sine tone
+	for i := uint32(0); i < numSamples; i++ {
+		t := float64(i) / float64(sampleRate)
+		sample := int16(16000 * sinApprox(2*3.14159265*440*t))
+		binary.Write(&buf, binary.LittleEndian, sample)
+	}
+	return buf.Bytes()
+}
+
+func sinApprox(x float64) float64 {
+	// Reduce to [0, 2π]
+	for x < 0 {
+		x += 6.28318530
+	}
+	for x > 6.28318530 {
+		x -= 6.28318530
+	}
+	// Bhaskara I approximation
+	if x > 3.14159265 {
+		x -= 3.14159265
+		s := 16 * x * (3.14159265 - x) / (5*3.14159265*3.14159265 - 4*x*(3.14159265-x))
+		return -s
+	}
+	return 16 * x * (3.14159265 - x) / (5*3.14159265*3.14159265 - 4*x*(3.14159265-x))
 }

@@ -4316,7 +4316,7 @@ func cmdTaskLogs(c *client, id string) error {
 
 func cmdSvcMedia(c *client, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks, sync, stream, download, playback, hls, export, pending, test")
+		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks, sync, stream, download, playback, hls, export, pending, upload, test")
 	}
 	switch args[0] {
 	case "devices":
@@ -4805,6 +4805,32 @@ func cmdSvcMedia(c *client, args []string) error {
 		default:
 			return fmt.Errorf("unknown subcommand: services media pending %s", args[1])
 		}
+
+	case "upload":
+		rootID, filePath, recordedAt := "", "", ""
+		for i := 1; i < len(args)-1; i += 2 {
+			switch args[i] {
+			case "--root-id":
+				rootID = args[i+1]
+			case "--file":
+				filePath = args[i+1]
+			case "--recorded-at":
+				recordedAt = args[i+1]
+			}
+		}
+		if rootID == "" || filePath == "" {
+			return fmt.Errorf("usage: services media upload --root-id <root_id> --file <path> [--recorded-at <ms_epoch>]")
+		}
+		extra := []string{}
+		if recordedAt != "" {
+			extra = append(extra, "recorded_at", recordedAt)
+		}
+		data, err := c.uploadFile(fmt.Sprintf("/services/media/upload?root_id=%s", rootID), "file", filePath, "", extra...)
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
 
 	case "test":
 		return cmdSvcMediaTest(c, args[1:])
