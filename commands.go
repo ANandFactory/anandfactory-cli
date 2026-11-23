@@ -4423,7 +4423,7 @@ func cmdSvcMedia(c *client, args []string) error {
 
 	case "hooks":
 		if len(args) < 2 {
-			return fmt.Errorf("subcommand required: list, create, get, metrics, delete")
+			return fmt.Errorf("subcommand required: list, create, get, metrics, delete, subscribers")
 		}
 		switch args[1] {
 		case "list", "ls":
@@ -4434,7 +4434,7 @@ func cmdSvcMedia(c *client, args []string) error {
 			c.printResult(data, "services", "media", "hooks")
 			return nil
 		case "create":
-			name, hookURL, events, batchMs := "", "", "", ""
+			name, hookURL, events, lanes, batchMs := "", "", "", "", ""
 			for i := 2; i < len(args)-1; i += 2 {
 				switch args[i] {
 				case "--name":
@@ -4443,12 +4443,14 @@ func cmdSvcMedia(c *client, args []string) error {
 					hookURL = args[i+1]
 				case "--events":
 					events = args[i+1]
+				case "--lanes":
+					lanes = args[i+1]
 				case "--batch-interval-ms":
 					batchMs = args[i+1]
 				}
 			}
 			if name == "" || hookURL == "" {
-				return fmt.Errorf("usage: services media hooks create --name <name> --hook-url <url> [--events entry.new,segment.flushed] [--batch-interval-ms 1000]")
+				return fmt.Errorf("usage: services media hooks create --name <name> --hook-url <url> [--events entry.new,entry.committed] [--lanes 0,10] [--batch-interval-ms 1000]")
 			}
 			payload := map[string]any{"name": name, "url": hookURL}
 			if events != "" {
@@ -4460,6 +4462,16 @@ func cmdSvcMedia(c *client, args []string) error {
 					}
 				}
 				payload["events"] = evList
+			}
+			if lanes != "" {
+				var laneList []int
+				for _, l := range strings.Split(lanes, ",") {
+					l = strings.TrimSpace(l)
+					if v, err := strconv.Atoi(l); err == nil {
+						laneList = append(laneList, v)
+					}
+				}
+				payload["lanes"] = laneList
 			}
 			if batchMs != "" {
 				if v, err := strconv.Atoi(batchMs); err == nil {
@@ -4502,6 +4514,52 @@ func cmdSvcMedia(c *client, args []string) error {
 			}
 			c.printResult(data, "services", "media", "hooks", "delete")
 			return nil
+		case "subscribers":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services media hooks subscribers <hook-name> [add --event <event> --hook <target> | remove <target>]")
+			}
+			hookName := args[2]
+			if len(args) < 4 {
+				data, err := c.get(fmt.Sprintf("/services/media/hooks/%s/subscribers", url.PathEscape(hookName)))
+				if err != nil {
+					return err
+				}
+				c.printResult(data, "services", "media", "hooks", hookName, "subscribers")
+				return nil
+			}
+			switch args[3] {
+			case "add":
+				event, target := "", ""
+				for i := 4; i < len(args)-1; i += 2 {
+					switch args[i] {
+					case "--event":
+						event = args[i+1]
+					case "--hook":
+						target = args[i+1]
+					}
+				}
+				if event == "" || target == "" {
+					return fmt.Errorf("usage: services media hooks subscribers <hook-name> add --event <event> --hook <target>")
+				}
+				data, err := c.post(fmt.Sprintf("/services/media/hooks/%s/subscribers", url.PathEscape(hookName)), map[string]string{"event": event, "hook": target})
+				if err != nil {
+					return err
+				}
+				c.printResult(data, "services", "media", "hooks", hookName, "subscribers", "add")
+				return nil
+			case "remove", "rm":
+				if len(args) < 5 {
+					return fmt.Errorf("usage: services media hooks subscribers <hook-name> remove <target-hook>")
+				}
+				data, err := c.del(fmt.Sprintf("/services/media/hooks/%s/subscribers/%s", url.PathEscape(hookName), url.PathEscape(args[4])))
+				if err != nil {
+					return err
+				}
+				c.printResult(data, "services", "media", "hooks", hookName, "subscribers", "remove")
+				return nil
+			default:
+				return fmt.Errorf("unknown subcommand: services media hooks subscribers %s %s", hookName, args[3])
+			}
 		default:
 			return fmt.Errorf("unknown subcommand: services media hooks %s", args[1])
 		}
