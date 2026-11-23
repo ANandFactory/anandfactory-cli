@@ -4316,7 +4316,7 @@ func cmdTaskLogs(c *client, id string) error {
 
 func cmdSvcMedia(c *client, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks, sync, stream, download, playback, hls, export, pending, upload, test")
+		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks, transcode, sync, stream, download, playback, hls, export, pending, upload, test")
 	}
 	switch args[0] {
 	case "devices":
@@ -4562,6 +4562,137 @@ func cmdSvcMedia(c *client, args []string) error {
 			}
 		default:
 			return fmt.Errorf("unknown subcommand: services media hooks %s", args[1])
+		}
+
+	case "transcode":
+		if len(args) < 2 {
+			return fmt.Errorf("subcommand required: list, create, get, delete, enable, disable")
+		}
+		switch args[1] {
+		case "list", "ls":
+			data, err := c.get("/services/media/transcode/endpoints")
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "transcode", "endpoints")
+			return nil
+		case "create":
+			name, format, downstream, bitrate, lanes, devices, chunkMs, sampleRate, channels := "", "", "", "", "", "", "", "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--name":
+					name = args[i+1]
+				case "--format":
+					format = args[i+1]
+				case "--downstream-url":
+					downstream = args[i+1]
+				case "--bitrate":
+					bitrate = args[i+1]
+				case "--lanes":
+					lanes = args[i+1]
+				case "--devices":
+					devices = args[i+1]
+				case "--chunk-ms":
+					chunkMs = args[i+1]
+				case "--sample-rate":
+					sampleRate = args[i+1]
+				case "--channels":
+					channels = args[i+1]
+				}
+			}
+			if name == "" || format == "" {
+				return fmt.Errorf("usage: services media transcode create --name <name> --format <pcm16|wav|mp3|aac|opus|ogg|mpegts> [--downstream-url <url>] [--bitrate 128k] [--sample-rate 16000] [--channels 1] [--chunk-ms 1000] [--lanes 0,10] [--devices OMI-XXX]")
+			}
+			payload := map[string]any{"name": name, "output_format": format}
+			if downstream != "" {
+				payload["downstream_url"] = downstream
+			}
+			if bitrate != "" {
+				payload["bitrate"] = bitrate
+			}
+			if sampleRate != "" {
+				if v, err := strconv.Atoi(sampleRate); err == nil {
+					payload["sample_rate"] = v
+				}
+			}
+			if channels != "" {
+				if v, err := strconv.Atoi(channels); err == nil {
+					payload["channels"] = v
+				}
+			}
+			if chunkMs != "" {
+				if v, err := strconv.Atoi(chunkMs); err == nil {
+					payload["chunk_duration_ms"] = v
+				}
+			}
+			if lanes != "" {
+				var laneList []int
+				for _, l := range strings.Split(lanes, ",") {
+					l = strings.TrimSpace(l)
+					if v, err := strconv.Atoi(l); err == nil {
+						laneList = append(laneList, v)
+					}
+				}
+				payload["lanes"] = laneList
+			}
+			if devices != "" {
+				var devList []string
+				for _, d := range strings.Split(devices, ",") {
+					d = strings.TrimSpace(d)
+					if d != "" {
+						devList = append(devList, d)
+					}
+				}
+				payload["devices"] = devList
+			}
+			data, err := c.post("/services/media/transcode/endpoints", payload)
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "transcode", "create")
+			return nil
+		case "get":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services media transcode get <endpoint-name>")
+			}
+			data, err := c.get(fmt.Sprintf("/services/media/transcode/endpoints/%s", url.PathEscape(args[2])))
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "transcode", args[2])
+			return nil
+		case "delete", "rm":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services media transcode delete <endpoint-name>")
+			}
+			data, err := c.del(fmt.Sprintf("/services/media/transcode/endpoints/%s", url.PathEscape(args[2])))
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "transcode", "delete")
+			return nil
+		case "enable":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services media transcode enable <endpoint-name>")
+			}
+			data, err := c.post(fmt.Sprintf("/services/media/transcode/endpoints/%s/enable", url.PathEscape(args[2])), nil)
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "transcode", "enable")
+			return nil
+		case "disable":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services media transcode disable <endpoint-name>")
+			}
+			data, err := c.post(fmt.Sprintf("/services/media/transcode/endpoints/%s/disable", url.PathEscape(args[2])), nil)
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "transcode", "disable")
+			return nil
+		default:
+			return fmt.Errorf("unknown subcommand: services media transcode %s", args[1])
 		}
 
 	case "sync":
