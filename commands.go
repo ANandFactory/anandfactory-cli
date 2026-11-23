@@ -4566,9 +4566,30 @@ func cmdSvcMedia(c *client, args []string) error {
 
 	case "transcode":
 		if len(args) < 2 {
-			return fmt.Errorf("subcommand required: list, create, get, delete, enable, disable")
+			return fmt.Errorf("subcommand required: activate, deactivate, status, list, create, get, delete, enable, disable")
 		}
 		switch args[1] {
+		case "activate":
+			data, err := c.post("/services/media/transcode/activate", nil)
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "transcode", "activate")
+			return nil
+		case "deactivate":
+			data, err := c.post("/services/media/transcode/deactivate", nil)
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "transcode", "deactivate")
+			return nil
+		case "status":
+			data, err := c.get("/services/media/transcode/status")
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "transcode", "status")
+			return nil
 		case "list", "ls":
 			data, err := c.get("/services/media/transcode/endpoints")
 			if err != nil {
