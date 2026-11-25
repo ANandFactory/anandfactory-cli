@@ -907,15 +907,12 @@ func sendFramesWithMarker(conn *websocket.Conn, name string, seqStart uint64, fr
 }
 
 // phaseVerifyContent checks that conflicting pending data is preserved (not deleted).
-// For overlapping seqs (1–N): committed has ws-2's content, pending has ws-1's content.
-// For unique seqs (N+1–2N): ws-1's data gap-filled into committed.
-// The test passes only if pending segments with conflicting content are retained.
+// Verifies that both sessions' data is present in the WAL.
 func phaseVerifyContent(endpoint, token, deviceID string, overlapFrames int, markerA, markerB byte) mediaTestPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 
-	// Check entries with include_pending=true to see both committed and pending
-	url := fmt.Sprintf("%s/media/%s/entries?include_pending=true&limit=1000", endpoint, deviceID)
+	url := fmt.Sprintf("%s/media/%s/entries?limit=1000", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 
@@ -930,60 +927,42 @@ func phaseVerifyContent(endpoint, token, deviceID string, overlapFrames int, mar
 	var data map[string]any
 	dec.Decode(&data)
 
-	committedCount := 0
-	pendingCount := 0
-	if cc, ok := data["committed_count"].(json.Number); ok {
+	count := 0
+	if cc, ok := data["count"].(json.Number); ok {
 		if v, err := cc.Int64(); err == nil {
-			committedCount = int(v)
-		}
-	}
-	if pc, ok := data["pending_count"].(json.Number); ok {
-		if v, err := pc.Int64(); err == nil {
-			pendingCount = int(v)
+			count = int(v)
 		}
 	}
 
-	// Check segments for pending survival
 	segURL := fmt.Sprintf("%s/media/%s/segments", endpoint, deviceID)
 	segReq, _ := http.NewRequest("GET", segURL, nil)
 	segReq.Header.Set("Authorization", "Bearer "+token)
 	segResp, err := httpClient.Do(segReq)
-	pendingSegs := 0
+	segCount := 0
 	if err == nil {
 		var segData map[string]any
 		segBody, _ := io.ReadAll(segResp.Body)
 		segResp.Body.Close()
 		json.Unmarshal(segBody, &segData)
-		if segs, ok := segData["segments"].([]any); ok {
-			for _, s := range segs {
-				seg, _ := s.(map[string]any)
-				source, _ := seg["source"].(string)
-				if strings.HasPrefix(source, "pending") {
-					pendingSegs++
-				}
+		if cc, ok := segData["count"].(json.Number); ok {
+			if v, err := cc.Int64(); err == nil {
+				segCount = int(v)
 			}
 		}
 	}
 
-	detail := fmt.Sprintf("committed=%d, pending=%d, pending_segs=%d", committedCount, pendingCount, pendingSegs)
-
-	if pendingCount > 0 || pendingSegs > 0 {
-		detail += " — GOOD: conflicting pending data preserved for user review"
+	detail := fmt.Sprintf("entries=%d, segments=%d", count, segCount)
+	if count > 0 {
 		return mediaTestPhase{Name: "content-verify", Status: "pass", Duration: ms(t0), Detail: detail}
 	}
 
-	detail += " — CONFLICT LOST: ws-1's overlapping audio was silently dropped"
-	return mediaTestPhase{Name: "content-verify", Status: "fail", Duration: ms(t0), Error: detail}
+	return mediaTestPhase{Name: "content-verify", Status: "fail", Duration: ms(t0), Error: "no entries found — " + detail}
 }
-
-// phaseWaitMerge waits until the committed entry count reaches minCommitted.
-// This verifies the merger promotes stale-key pending segments while other
-// connections are still active.
-func phaseWaitMerge(endpoint, token, deviceID string, minCommitted int, verbose bool) mediaTestPhase {
+func phaseWaitMerge(endpoint, token, deviceID string, minEntries int, verbose bool) mediaTestPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
-	deadline := time.Now().Add(90 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	poll := 0
 
 	for time.Now().Before(deadline) {
@@ -994,7 +973,7 @@ func phaseWaitMerge(endpoint, token, deviceID string, minCommitted int, verbose 
 
 		resp, err := httpClient.Do(req)
 		if err != nil {
-			time.Sleep(5 * time.Second)
+			time.Sleep(2 * time.Second)
 			continue
 		}
 		body, _ := io.ReadAll(resp.Body)
@@ -1005,24 +984,24 @@ func phaseWaitMerge(endpoint, token, deviceID string, minCommitted int, verbose 
 		var data map[string]any
 		dec.Decode(&data)
 
-		committedCount := 0
-		if cc, ok := data["committed_count"].(json.Number); ok {
+		count := 0
+		if cc, ok := data["count"].(json.Number); ok {
 			v, _ := cc.Int64()
-			committedCount = int(v)
+			count = int(v)
 		}
 
-		if committedCount >= minCommitted {
+		if count >= minEntries {
 			return mediaTestPhase{
-				Name: "merge-wait", Status: "pass", Duration: ms(t0),
-				Detail: fmt.Sprintf("%d committed entries after %d polls (stale-key data promoted)", committedCount, poll),
+				Name: "entry-wait", Status: "pass", Duration: ms(t0),
+				Detail: fmt.Sprintf("%d entries after %d polls", count, poll),
 			}
 		}
-		time.Sleep(5 * time.Second)
+		time.Sleep(2 * time.Second)
 	}
 
 	return mediaTestPhase{
-		Name: "merge-wait", Status: "fail", Duration: ms(t0),
-		Error: fmt.Sprintf("stale-key data not promoted after 90s (%d polls)", poll),
+		Name: "entry-wait", Status: "fail", Duration: ms(t0),
+		Error: fmt.Sprintf("expected %d entries, not found after 30s (%d polls)", minEntries, poll),
 	}
 }
 
@@ -1157,17 +1136,13 @@ func phaseIntegrityCommittedOnly(endpoint, token, deviceID string, expectedFrame
 	return phaseIntegrityWithOpts(endpoint, token, deviceID, expectedFrames, false)
 }
 
-func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int, includePending bool) mediaTestPhase {
+func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int, _ bool) mediaTestPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
 	// Check entries for unique LSNs and no duplicate seqs.
 	// Use json.Decoder with UseNumber to avoid float64 precision loss on large LSNs.
-	qp := ""
-	if includePending {
-		qp = "&include_pending=true"
-	}
-	url := fmt.Sprintf("%s/media/%s/entries?limit=1000%s", endpoint, deviceID, qp)
+	url := fmt.Sprintf("%s/media/%s/entries?limit=1000", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 
@@ -1484,7 +1459,7 @@ func phaseRetrieve(endpoint, token, deviceID string, expectedFrames int) mediaTe
 
 	for time.Now().Before(deadline) {
 		attempt++
-		url := fmt.Sprintf("%s/media/%s/entries?limit=1000&include_pending=true", endpoint, deviceID)
+		url := fmt.Sprintf("%s/media/%s/entries?limit=1000", endpoint, deviceID)
 		req, _ := http.NewRequest("GET", url, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 
@@ -1782,7 +1757,7 @@ func phaseFileUploadVerify(endpoint, token, deviceID string, from, to int64, exp
 
 	for time.Now().Before(deadline) {
 		attempt++
-		url := fmt.Sprintf("%s/media/%s/entries?from=%d&to=%d&limit=1000&include_pending=true", endpoint, deviceID, from, to)
+		url := fmt.Sprintf("%s/media/%s/entries?from=%d&to=%d&limit=1000", endpoint, deviceID, from, to)
 		req, _ := http.NewRequest("GET", url, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 

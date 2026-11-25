@@ -4969,53 +4969,6 @@ func cmdSvcMedia(c *client, args []string) error {
 			return fmt.Errorf("unknown subcommand: services media export %s", args[1])
 		}
 
-	case "pending":
-		if len(args) < 2 {
-			return fmt.Errorf("subcommand required: delete, promote")
-		}
-		switch args[1] {
-		case "delete", "rm":
-			rootID, key := "", ""
-			for i := 2; i < len(args)-1; i += 2 {
-				switch args[i] {
-				case "--root-id":
-					rootID = args[i+1]
-				case "--key":
-					key = args[i+1]
-				}
-			}
-			if rootID == "" || key == "" {
-				return fmt.Errorf("usage: services media pending delete --root-id <root_id> --key <holding_key>")
-			}
-			data, err := c.del(fmt.Sprintf("/services/media/pending?root_id=%s&key=%s", rootID, key))
-			if err != nil {
-				return err
-			}
-			c.printResult(data)
-			return nil
-		case "promote":
-			rootID, key := "", ""
-			for i := 2; i < len(args)-1; i += 2 {
-				switch args[i] {
-				case "--root-id":
-					rootID = args[i+1]
-				case "--key":
-					key = args[i+1]
-				}
-			}
-			if rootID == "" || key == "" {
-				return fmt.Errorf("usage: services media pending promote --root-id <root_id> --key <holding_key>")
-			}
-			data, err := c.post(fmt.Sprintf("/services/media/pending/promote?root_id=%s&key=%s", rootID, key), nil)
-			if err != nil {
-				return err
-			}
-			c.printResult(data)
-			return nil
-		default:
-			return fmt.Errorf("unknown subcommand: services media pending %s", args[1])
-		}
-
 	case "upload":
 		rootID, filePath, recordedAt := "", "", ""
 		for i := 1; i < len(args)-1; i += 2 {
