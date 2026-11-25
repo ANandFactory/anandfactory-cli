@@ -41,7 +41,7 @@ type mediaTestReport struct {
 }
 
 var allScenarios = []string{"basic", "realistic", "file-upload", "takeover", "reconnect", "concurrent", "interleave", "burst", "collision"}
-var longScenarios = map[string]bool{"transcode": true, "share": true, "ws-share": true}
+var longScenarios = map[string]bool{"transcode": true, "share": true, "ws-share": true, "ll-hls": true}
 
 func cmdSvcMediaTest(c *client, args []string) error {
 	var session, deviceSerial, programID, scenario, endpoint, serviceKey string
@@ -127,7 +127,7 @@ func resolveScenarios(input string) []string {
 	valid := map[string]bool{
 		"basic": true, "realistic": true, "concurrent": true, "takeover": true,
 		"reconnect": true, "interleave": true, "burst": true, "collision": true,
-		"file-upload": true, "transcode": true, "share": true, "ws-share": true,
+		"file-upload": true, "transcode": true, "share": true, "ws-share": true, "ll-hls": true,
 	}
 	if input == "all" {
 		return allScenarios
@@ -1951,6 +1951,8 @@ func runLongScenario(c *client, scenario, session, serviceKey, endpointOverride,
 		return runShareScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
 	case "ws-share":
 		return runWSShareScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
+	case "ll-hls":
+		return runLLHLSScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
 	default:
 		return fmt.Errorf("unknown long scenario: %s", scenario)
 	}
@@ -2541,6 +2543,230 @@ func runWSShareScenario(c *client, result *mediaTestReport, endpoint string, aut
 	return finishTest(c, result, start)
 }
 
+// --- ll-hls: simulate live low-latency HLS — share page opened before/during WS stream ---
+
+func runLLHLSScenario(c *client, result *mediaTestReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+	platformURL := c.sdk.BaseURL()
+
+	// Phase 1: Create share BEFORE any data exists
+	shareToken, ph := phaseCreateShare(endpoint, auth, deviceID)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// Phase 2: Verify empty playlist is live (no ENDLIST)
+	ph = phaseLLPlaylistLive(platformURL, shareToken, false)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 3: Generate A/V test data
+	audioData, videoData, ph := phaseGenerateAV(dur)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// Phase 4: Start WS streaming (audio + video) in background at REAL-TIME pace
+	wsDone := make(chan struct{})
+	var wsAudioPh, wsVideoPh mediaTestPhase
+	go func() {
+		wsAudioPh = phaseWSStreamRealtime(endpoint, auth, deviceID, 0, audioData, 20, 0, 2, dur)
+		wsDone <- struct{}{}
+	}()
+	go func() {
+		wsVideoPh = phaseWSStreamRealtime(endpoint, auth, deviceID, 10, videoData, 100, 1, 16, dur)
+		wsDone <- struct{}{}
+	}()
+
+	// Wait for enough frames to accumulate in the LL buffer (~5s of real-time)
+	time.Sleep(5 * time.Second)
+
+	// Phase 5: Check playlist has LL-HLS tags (PART-INF, EXT-X-PART)
+	ph = phaseLLPlaylistLive(platformURL, shareToken, true)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 6: Fetch a partial segment
+	ph = phaseLLPartFetch(platformURL, shareToken)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 7: Verify share page has LIVE badge markup
+	ph = phaseLLSharePage(platformURL, shareToken)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Wait for WS streams to finish
+	<-wsDone
+	<-wsDone
+	result.Phases = append(result.Phases, wsAudioPh)
+	printPhase(c, wsAudioPh, verbose)
+	result.Phases = append(result.Phases, wsVideoPh)
+	printPhase(c, wsVideoPh, verbose)
+
+	// Phase 8: After WS closes, wait for flush then verify playlist has ENDLIST
+	ph = phaseWaitForEntries(endpoint, auth, deviceID, 30*time.Second)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Small delay for connection cleanup
+	time.Sleep(1 * time.Second)
+
+	ph = phaseLLPlaylistEnded(platformURL, shareToken)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	publicPlatform := platformURL
+	if strings.Contains(publicPlatform, "localhost") || strings.Contains(publicPlatform, "127.0.0.1") {
+		publicPlatform = "https://platform.anandfactory.com"
+	}
+	shareURL := fmt.Sprintf("%s/share/%s", publicPlatform, shareToken)
+	if !c.jsonOutput {
+		fmt.Printf("\n  ┌──────────────────────────────────────────────────────────────────────────────────┐\n")
+		fmt.Printf("  │  SHARE LINK: %-68s│\n", shareURL)
+		fmt.Printf("  │  LL-HLS live streaming test complete                                            │\n")
+		fmt.Printf("  └──────────────────────────────────────────────────────────────────────────────────┘\n\n")
+	}
+
+	return finishTest(c, result, start)
+}
+
+func phaseLLPlaylistLive(platformURL, token string, expectParts bool) mediaTestPhase {
+	t0 := time.Now()
+	name := "ll-playlist-live"
+	if expectParts {
+		name = "ll-playlist-parts"
+	}
+
+	url := fmt.Sprintf("%s/share/%s/playlist.m3u8?source=lane10", platformURL, token)
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch: %v", err)}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	playlist := string(body)
+
+	if resp.StatusCode != 200 {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
+	}
+
+	if strings.Contains(playlist, "#EXT-X-ENDLIST") {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: "playlist has ENDLIST (not live)"}
+	}
+
+	detail := fmt.Sprintf("live playlist, no ENDLIST (%d bytes)", len(body))
+	if expectParts {
+		if !strings.Contains(playlist, "#EXT-X-PART") {
+			return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: "no EXT-X-PART tags (LL-HLS not active)"}
+		}
+		partCount := strings.Count(playlist, "#EXT-X-PART:")
+		detail = fmt.Sprintf("%d LL-HLS partials in live playlist", partCount)
+		if strings.Contains(playlist, "#EXT-X-PRELOAD-HINT") {
+			detail += " + preload hint"
+		}
+	}
+
+	return mediaTestPhase{Name: name, Status: "pass", Duration: ms(t0), Detail: detail}
+}
+
+func phaseLLPartFetch(platformURL, token string) mediaTestPhase {
+	t0 := time.Now()
+
+	// First get the playlist to find a partial URL
+	url := fmt.Sprintf("%s/share/%s/playlist.m3u8?source=lane10", platformURL, token)
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		return mediaTestPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist: %v", err)}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	playlist := string(body)
+
+	// Extract first partial URI
+	partURI := ""
+	for _, line := range strings.Split(playlist, "\n") {
+		if strings.Contains(line, "#EXT-X-PART:") {
+			if idx := strings.Index(line, `URI="`); idx >= 0 {
+				rest := line[idx+5:]
+				if end := strings.Index(rest, `"`); end >= 0 {
+					partURI = rest[:end]
+				}
+			}
+			break
+		}
+	}
+	if partURI == "" {
+		return mediaTestPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: "no partial URI found in playlist"}
+	}
+
+	partURL := fmt.Sprintf("%s%s", platformURL, partURI)
+	resp2, err := client.Get(partURL)
+	if err != nil {
+		return mediaTestPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch part: %v", err)}
+	}
+	defer resp2.Body.Close()
+	partData, _ := io.ReadAll(resp2.Body)
+
+	if resp2.StatusCode != 200 {
+		return mediaTestPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d for %s", resp2.StatusCode, partURI)}
+	}
+	if len(partData) < 100 {
+		return mediaTestPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("partial too small: %d bytes", len(partData))}
+	}
+
+	return mediaTestPhase{Name: "ll-part-fetch", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%.1fKB MPEG-TS partial from %s", float64(len(partData))/1024, partURI)}
+}
+
+func phaseLLSharePage(platformURL, token string) mediaTestPhase {
+	t0 := time.Now()
+	url := fmt.Sprintf("%s/share/%s", platformURL, token)
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		return mediaTestPhase{Name: "ll-share-page", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch: %v", err)}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	page := string(body)
+
+	if !strings.Contains(page, "live-badge") {
+		return mediaTestPhase{Name: "ll-share-page", Status: "fail", Duration: ms(t0), Error: "no LIVE badge in page"}
+	}
+	if !strings.Contains(page, "lowLatencyMode") {
+		return mediaTestPhase{Name: "ll-share-page", Status: "fail", Duration: ms(t0), Error: "no lowLatencyMode in HLS.js config"}
+	}
+
+	return mediaTestPhase{Name: "ll-share-page", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%.1fKB page with LIVE badge + LL-HLS player", float64(len(body))/1024)}
+}
+
+func phaseLLPlaylistEnded(platformURL, token string) mediaTestPhase {
+	t0 := time.Now()
+	url := fmt.Sprintf("%s/share/%s/playlist.m3u8?source=lane10", platformURL, token)
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		return mediaTestPhase{Name: "ll-playlist-ended", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch: %v", err)}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	playlist := string(body)
+
+	if !strings.Contains(playlist, "#EXT-X-ENDLIST") {
+		return mediaTestPhase{Name: "ll-playlist-ended", Status: "fail", Duration: ms(t0), Error: "playlist still live after WS closed"}
+	}
+	segCount := strings.Count(playlist, "#EXTINF:")
+	return mediaTestPhase{Name: "ll-playlist-ended", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("playlist ended with %d segments", segCount)}
+}
+
 func phaseGenerateAV(dur time.Duration) ([]byte, []byte, mediaTestPhase) {
 	t0 := time.Now()
 	secs := fmt.Sprintf("%.1f", dur.Seconds())
@@ -2685,6 +2911,101 @@ func phaseWSStream(endpoint string, auth mediaTestAuth, deviceID string, lane in
 	return mediaTestPhase{
 		Name: name, Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d %s frames streamed via WS (lane %d), %s data", framesSent, laneName, lane, formatBytes(int64(len(data)))),
+	}
+}
+
+// phaseWSStreamRealtime is like phaseWSStream but paces frames at real-time speed.
+func phaseWSStreamRealtime(endpoint string, auth mediaTestAuth, deviceID string, lane int, data []byte, chunkMs int, mediaType uint8, codec uint8, dur time.Duration) mediaTestPhase {
+	t0 := time.Now()
+	laneName := "audio"
+	if lane == 10 {
+		laneName = "video"
+	}
+	name := fmt.Sprintf("ws-rt-%s", laneName)
+
+	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
+	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
+	wsURL += "/stream"
+
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	headers := http.Header{}
+	if auth.Header == "X-Service-Key" {
+		headers.Set("X-Service-Key", auth.Token)
+	} else {
+		headers.Set("Authorization", "Bearer "+auth.Token)
+	}
+
+	conn, _, err := dialer.Dial(wsURL, headers)
+	if err != nil {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("ws connect: %v", err)}
+	}
+	defer conn.Close()
+
+	hello := map[string]any{"uid": "cli-test", "root_id": deviceID, "lane": lane, "safe_seq": 0}
+	if err := conn.WriteJSON(hello); err != nil {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("hello: %v", err)}
+	}
+	var resume map[string]any
+	if err := conn.ReadJSON(&resume); err != nil {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("resume: %v", err)}
+	}
+	if errMsg, ok := resume["error"].(string); ok {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("server: %s", errMsg)}
+	}
+
+	sampleRate := uint16(16000)
+	channels := uint8(1)
+	var chunkSize int
+	if mediaType == 0 {
+		chunkSize = int(sampleRate) * 2 * int(channels) * chunkMs / 1000
+	} else {
+		totalChunks := int(dur.Milliseconds()) / int(chunkMs)
+		if totalChunks < 1 {
+			totalChunks = 1
+		}
+		chunkSize = len(data) / totalChunks
+		if chunkSize < 1 {
+			chunkSize = len(data)
+		}
+	}
+
+	now := time.Now().UnixMilli()
+	framesSent := 0
+	offset := 0
+	streamStart := time.Now()
+
+	for offset < len(data) {
+		end := offset + chunkSize
+		if end > len(data) {
+			end = len(data)
+		}
+		chunk := data[offset:end]
+		offset = end
+
+		// Pace at real-time: sleep until this frame's wall-clock time
+		frameTime := streamStart.Add(time.Duration(framesSent) * time.Duration(chunkMs) * time.Millisecond)
+		if wait := time.Until(frameTime); wait > 0 {
+			time.Sleep(wait)
+		}
+
+		seq := uint64(framesSent)
+		rootAt := now + int64(framesSent)*int64(chunkMs)
+		frame := buildTestFrameV2(seq, rootAt, sampleRate, channels, uint16(chunkMs), uint32(seq), mediaType, codec, chunk)
+		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+			return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("write frame %d: %v", seq, err)}
+		}
+
+		conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		var ack map[string]any
+		conn.ReadJSON(&ack) // best-effort ack read, don't block
+		conn.SetReadDeadline(time.Time{})
+
+		framesSent++
+	}
+
+	return mediaTestPhase{
+		Name: name, Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%d %s frames at real-time pace (lane %d), %s", framesSent, laneName, lane, formatBytes(int64(len(data)))),
 	}
 }
 
