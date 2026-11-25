@@ -4316,7 +4316,7 @@ func cmdTaskLogs(c *client, id string) error {
 
 func cmdSvcMedia(c *client, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks, transcode, sync, stream, download, playback, hls, export, pending, upload, test")
+		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks, shares, transcode, sync, stream, download, playback, hls, export, pending, upload, test")
 	}
 	switch args[0] {
 	case "devices":
@@ -5041,6 +5041,122 @@ func cmdSvcMedia(c *client, args []string) error {
 		}
 		c.printResult(data)
 		return nil
+
+	case "shares":
+		if len(args) < 2 {
+			return fmt.Errorf("subcommand required: list, create, revoke, metrics")
+		}
+		switch args[1] {
+		case "list", "ls":
+			rootID := ""
+			for i := 2; i < len(args)-1; i += 2 {
+				if args[i] == "--root-id" {
+					rootID = args[i+1]
+				}
+			}
+			if rootID == "" {
+				return fmt.Errorf("usage: services media shares list --root-id <root_id>")
+			}
+			data, err := c.get(fmt.Sprintf("/services/media/shares?root_id=%s", url.PathEscape(rootID)))
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "shares")
+			return nil
+		case "create":
+			rootID, scope, fromMs, toMs, expiresIn, maxUses := "", "all", "0", "0", "86400", "0"
+			perms := ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--scope":
+					scope = args[i+1]
+				case "--from-ms":
+					fromMs = args[i+1]
+				case "--to-ms":
+					toMs = args[i+1]
+				case "--expires-in":
+					expiresIn = args[i+1]
+				case "--max-uses":
+					maxUses = args[i+1]
+				case "--permissions":
+					perms = args[i+1]
+				}
+			}
+			if rootID == "" {
+				return fmt.Errorf("usage: services media shares create --root-id <root_id> [--scope all|range|live] [--from-ms 0] [--to-ms 0] [--expires-in 86400] [--max-uses 0] [--permissions listen,view,download]")
+			}
+			payload := map[string]any{"scope": scope}
+			if v, err := strconv.ParseInt(fromMs, 10, 64); err == nil {
+				payload["from_ms"] = v
+			}
+			if v, err := strconv.ParseInt(toMs, 10, 64); err == nil {
+				payload["to_ms"] = v
+			}
+			if v, err := strconv.Atoi(expiresIn); err == nil {
+				payload["expires_in"] = v
+			}
+			if v, err := strconv.Atoi(maxUses); err == nil {
+				payload["max_uses"] = v
+			}
+			if perms != "" {
+				var permList []string
+				for _, p := range strings.Split(perms, ",") {
+					p = strings.TrimSpace(p)
+					if p != "" {
+						permList = append(permList, p)
+					}
+				}
+				payload["permissions"] = permList
+			}
+			data, err := c.post(fmt.Sprintf("/services/media/shares?root_id=%s", url.PathEscape(rootID)), payload)
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "shares", "create")
+			return nil
+		case "revoke", "rm", "delete":
+			rootID, shareID := "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--share-id":
+					shareID = args[i+1]
+				}
+			}
+			if rootID == "" || shareID == "" {
+				return fmt.Errorf("usage: services media shares revoke --root-id <root_id> --share-id <share_id>")
+			}
+			data, err := c.del(fmt.Sprintf("/services/media/shares/%s?root_id=%s", url.PathEscape(shareID), url.PathEscape(rootID)))
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "shares", "revoke")
+			return nil
+		case "metrics":
+			rootID, shareID := "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--share-id":
+					shareID = args[i+1]
+				}
+			}
+			if rootID == "" || shareID == "" {
+				return fmt.Errorf("usage: services media shares metrics --root-id <root_id> --share-id <share_id>")
+			}
+			data, err := c.get(fmt.Sprintf("/services/media/shares/%s/metrics?root_id=%s", url.PathEscape(shareID), url.PathEscape(rootID)))
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "shares", shareID, "metrics")
+			return nil
+		default:
+			return fmt.Errorf("unknown subcommand: services media shares %s", args[1])
+		}
 
 	case "test":
 		return cmdSvcMediaTest(c, args[1:])
