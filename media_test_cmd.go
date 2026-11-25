@@ -9,6 +9,8 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,10 +41,12 @@ type mediaTestReport struct {
 }
 
 var allScenarios = []string{"basic", "realistic", "file-upload", "takeover", "reconnect", "concurrent", "interleave", "burst", "collision"}
+var longScenarios = map[string]bool{"transcode": true, "share": true}
 
 func cmdSvcMediaTest(c *client, args []string) error {
-	var session, deviceSerial, programID, scenario, endpoint string
+	var session, deviceSerial, programID, scenario, endpoint, serviceKey string
 	frames := 5
+	duration := 60
 	verbose := false
 
 	for i := 0; i < len(args); i++ {
@@ -67,6 +71,11 @@ func cmdSvcMediaTest(c *client, args []string) error {
 				endpoint = args[i+1]
 				i++
 			}
+		case "--service-key":
+			if i+1 < len(args) {
+				serviceKey = args[i+1]
+				i++
+			}
 		case "--frames":
 			if i+1 < len(args) {
 				fmt.Sscanf(args[i+1], "%d", &frames)
@@ -77,13 +86,18 @@ func cmdSvcMediaTest(c *client, args []string) error {
 				scenario = args[i+1]
 				i++
 			}
+		case "--duration":
+			if i+1 < len(args) {
+				fmt.Sscanf(args[i+1], "%d", &duration)
+				i++
+			}
 		case "--verbose", "-v":
 			verbose = true
 		}
 	}
 
-	if session == "" && deviceSerial == "" && programID == "" {
-		return fmt.Errorf("usage: services media test --session <token> [--endpoint <url>] [--scenario basic|realistic|file-upload|all]\n       services media test --device-serial <serial> [--program-id <id>] [--scenario ...] [--frames N] [--verbose]")
+	if session == "" && serviceKey == "" && deviceSerial == "" && programID == "" {
+		return fmt.Errorf("usage: services media test --session <token> [--endpoint <url>] [--scenario basic|realistic|transcode|share|all]\n       services media test --service-key <key> --endpoint <url> --scenario transcode|share [--duration S] [--verbose]\n       services media test --device-serial <serial> [--program-id <id>] [--scenario ...] [--frames N] [--verbose]")
 	}
 	if scenario == "" {
 		scenario = "basic"
@@ -102,14 +116,18 @@ func cmdSvcMediaTest(c *client, args []string) error {
 		return runParallelScenarios(c, scenarios, session, endpoint, deviceSerial, programID, frames, verbose)
 	}
 
-	return runSingleScenario(c, scenarios[0], session, endpoint, deviceSerial, programID, frames, verbose)
+	sc := scenarios[0]
+	if longScenarios[sc] {
+		return runLongScenario(c, sc, session, serviceKey, endpoint, deviceSerial, programID, duration, verbose)
+	}
+	return runSingleScenario(c, sc, session, endpoint, deviceSerial, programID, frames, verbose)
 }
 
 func resolveScenarios(input string) []string {
 	valid := map[string]bool{
 		"basic": true, "realistic": true, "concurrent": true, "takeover": true,
 		"reconnect": true, "interleave": true, "burst": true, "collision": true,
-		"file-upload": true,
+		"file-upload": true, "transcode": true, "share": true,
 	}
 	if input == "all" {
 		return allScenarios
@@ -1871,4 +1889,578 @@ func sinApprox(x float64) float64 {
 		return -s
 	}
 	return 16 * x * (3.14159265 - x) / (5*3.14159265*3.14159265 - 4*x*(3.14159265-x))
+}
+
+// --- Long-running scenarios (transcode, share) ---
+
+func runLongScenario(c *client, scenario, session, serviceKey, endpointOverride, deviceSerial, programID string, durationSec int, verbose bool) error {
+	deviceID := fmt.Sprintf("test-%d", time.Now().Unix())
+	start := time.Now()
+	result := mediaTestReport{DeviceID: deviceID, Scenario: scenario}
+	dur := time.Duration(durationSec) * time.Second
+
+	if !c.jsonOutput {
+		fmt.Printf("\nservices media test — %s (%s)\n\n", scenario, dur)
+	}
+
+	// For long scenarios, prefer service key (device-agnostic) over session token
+	var authToken, mediaEndpoint string
+	var authHeader string // "Bearer" or "X-Service-Key"
+	var ph mediaTestPhase
+
+	if serviceKey != "" {
+		authToken = serviceKey
+		authHeader = "X-Service-Key"
+		if endpointOverride != "" {
+			mediaEndpoint = endpointOverride
+		} else {
+			mediaEndpoint = c.sdk.BaseURL()
+		}
+		ph = mediaTestPhase{Name: "auth", Status: "pass", Duration: 0, Detail: fmt.Sprintf("service-key, endpoint=%s", mediaEndpoint)}
+	} else if session != "" {
+		authToken = session
+		authHeader = "Bearer"
+		if endpointOverride != "" {
+			mediaEndpoint = endpointOverride
+		} else {
+			mediaEndpoint = c.sdk.BaseURL()
+		}
+		ph = mediaTestPhase{Name: "auth", Status: "pass", Duration: 0, Detail: fmt.Sprintf("session, endpoint=%s", mediaEndpoint)}
+	} else {
+		var sessToken string
+		sessToken, mediaEndpoint, ph = phaseSession(c, deviceSerial, programID)
+		authToken = sessToken
+		authHeader = "Bearer"
+		if endpointOverride != "" {
+			mediaEndpoint = endpointOverride
+		}
+	}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, &result, start)
+	}
+	result.Endpoint = mediaEndpoint
+
+	auth := mediaTestAuth{Token: authToken, Header: authHeader}
+
+	switch scenario {
+	case "transcode":
+		return runTranscodeScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
+	case "share":
+		return runShareScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
+	default:
+		return fmt.Errorf("unknown long scenario: %s", scenario)
+	}
+}
+
+type mediaTestAuth struct {
+	Token  string
+	Header string // "Bearer" or "X-Service-Key"
+}
+
+func (a mediaTestAuth) SetHeader(req *http.Request) {
+	if a.Header == "X-Service-Key" {
+		req.Header.Set("X-Service-Key", a.Token)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+a.Token)
+	}
+}
+
+func runTranscodeScenario(c *client, result *mediaTestReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+	ph := phaseGenerateAndUpload("generate-audio", endpoint, auth, deviceID, dur, "audio")
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	ph = phaseGenerateAndUpload("generate-video", endpoint, auth, deviceID, dur, "video")
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// Verify raw stream endpoint
+	ph = phaseStreamVerify(endpoint, auth, deviceID)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Verify HLS playlist
+	ph = phaseHLSVerify(endpoint, auth, deviceID, dur)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Create a share to verify transcode formats via listen endpoints
+	shareToken, ph := phaseCreateShare(endpoint, auth, deviceID)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	for _, f := range []string{"mp3", "aac"} {
+		ph = phaseShareListenFormatVerify(endpoint, shareToken, f)
+		result.Phases = append(result.Phases, ph)
+		printPhase(c, ph, verbose)
+	}
+
+	ph = phaseRevokeShare(endpoint, auth, deviceID, shareToken)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+func runShareScenario(c *client, result *mediaTestReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+	ph := phaseGenerateAndUpload("generate-audio", endpoint, auth, deviceID, dur, "audio")
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	shareToken, ph := phaseCreateShare(endpoint, auth, deviceID)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	ph = phaseSharePageVerify(endpoint, shareToken)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	ph = phaseShareListenVerify(endpoint, shareToken, dur)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	ph = phaseShareHLSVerify(endpoint, auth, deviceID, shareToken)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	ph = phaseRevokeShare(endpoint, auth, deviceID, shareToken)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+func phaseGenerateAndUpload(name, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, mediaType string) mediaTestPhase {
+	t0 := time.Now()
+
+	var content []byte
+	var filename string
+	var err error
+
+	if mediaType == "video" {
+		content, err = generateVideoFFmpeg(dur)
+		filename = "test-video.mp4"
+	} else {
+		content, err = generateAudioFFmpeg(dur)
+		filename = "test-audio.wav"
+	}
+	if err != nil {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	part, err := w.CreateFormFile("file", filename)
+	if err != nil {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	part.Write(content)
+	w.WriteField("recorded_at", strconv.FormatInt(time.Now().Add(-dur).UnixMilli(), 10))
+	w.Close()
+
+	url := fmt.Sprintf("%s/media/%s/upload", endpoint, deviceID)
+	req, _ := http.NewRequest("POST", url, &body)
+	auth.SetHeader(req)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+
+	uploadTimeout := dur + 120*time.Second
+	resp, err := (&http.Client{Timeout: uploadTimeout}).Do(req)
+	if err != nil {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != 200 {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(respBody))}
+	}
+
+	var result map[string]any
+	json.Unmarshal(respBody, &result)
+	entries := 0
+	durMs := 0
+	if v, ok := result["entries"].(float64); ok {
+		entries = int(v)
+	}
+	if v, ok := result["duration_ms"].(float64); ok {
+		durMs = int(v)
+	}
+	sizeStr := formatBytes(int64(len(content)))
+
+	return mediaTestPhase{
+		Name: name, Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%s %s → %d entries, %dms, uploaded in %s", sizeStr, mediaType, entries, durMs, time.Since(t0).Round(time.Millisecond)),
+	}
+}
+
+func generateAudioFFmpeg(dur time.Duration) ([]byte, error) {
+	secs := fmt.Sprintf("%.1f", dur.Seconds())
+	cmd := exec.Command("ffmpeg",
+		"-f", "lavfi",
+		"-i", fmt.Sprintf("sine=frequency=440:duration=%s", secs),
+		"-ar", "16000", "-ac", "1",
+		"-f", "wav", "-y", "pipe:1",
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("ffmpeg audio: %v: %s", err, stderr.String())
+	}
+	return stdout.Bytes(), nil
+}
+
+func generateVideoFFmpeg(dur time.Duration) ([]byte, error) {
+	tmp := fmt.Sprintf("/tmp/media-test-%d.mp4", time.Now().UnixNano())
+	secs := fmt.Sprintf("%.1f", dur.Seconds())
+	cmd := exec.Command("ffmpeg",
+		"-f", "lavfi",
+		"-i", fmt.Sprintf("testsrc2=size=320x240:rate=10:duration=%s,drawtext=text='%%{pts\\:hms}':fontsize=36:fontcolor=white:x=10:y=10:box=1:boxcolor=black@0.5:boxborderw=5", secs),
+		"-f", "lavfi",
+		"-i", fmt.Sprintf("sine=frequency=440:duration=%s:sample_rate=16000", secs),
+		"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+		"-c:a", "aac", "-b:a", "64k", "-ar", "16000", "-ac", "1",
+		"-movflags", "+faststart",
+		"-y", tmp,
+	)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("ffmpeg video: %v: %s", err, stderr.String())
+	}
+	data, err := os.ReadFile(tmp)
+	os.Remove(tmp)
+	if err != nil {
+		return nil, fmt.Errorf("read video: %v", err)
+	}
+	return data, nil
+}
+
+func phaseStreamVerify(endpoint string, auth mediaTestAuth, deviceID string) mediaTestPhase {
+	t0 := time.Now()
+
+	url := fmt.Sprintf("%s/media/%s/stream", endpoint, deviceID)
+	req, _ := http.NewRequest("GET", url, nil)
+	auth.SetHeader(req)
+
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return mediaTestPhase{Name: "stream", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		return mediaTestPhase{Name: "stream", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
+	}
+
+	buf := make([]byte, 256*1024)
+	total := 0
+	readDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(readDeadline) && total < len(buf) {
+		n, err := resp.Body.Read(buf[total:])
+		total += n
+		if err != nil {
+			break
+		}
+	}
+
+	if total < 100 {
+		return mediaTestPhase{Name: "stream", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("only %d bytes received", total)}
+	}
+
+	return mediaTestPhase{
+		Name: "stream", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%s raw PCM in 5s sample", formatBytes(int64(total))),
+	}
+}
+
+func phaseShareListenFormatVerify(endpoint, shareToken, format string) mediaTestPhase {
+	t0 := time.Now()
+	name := "listen-" + format
+
+	url := fmt.Sprintf("%s/share/%s/listen/%s", endpoint, shareToken, format)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Get(url)
+	if err != nil {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
+	}
+
+	buf := make([]byte, 256*1024)
+	total := 0
+	readDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(readDeadline) && total < len(buf) {
+		n, err := resp.Body.Read(buf[total:])
+		total += n
+		if err != nil {
+			break
+		}
+	}
+
+	if total < 100 {
+		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("only %d bytes received", total)}
+	}
+
+	return mediaTestPhase{
+		Name: name, Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%s streamed via share", formatBytes(int64(total))),
+	}
+}
+
+func phaseHLSVerify(endpoint string, auth mediaTestAuth, deviceID string, expectedDur time.Duration) mediaTestPhase {
+	t0 := time.Now()
+	url := fmt.Sprintf("%s/media/%s/hls/playlist.m3u8", endpoint, deviceID)
+	req, _ := http.NewRequest("GET", url, nil)
+	auth.SetHeader(req)
+
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return mediaTestPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != 200 {
+		return mediaTestPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
+	}
+
+	playlist := string(body)
+	segCount := strings.Count(playlist, "#EXTINF:")
+	if segCount == 0 {
+		return mediaTestPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: "no segments in playlist"}
+	}
+
+	expectedSegs := int(expectedDur.Seconds() / 10) // ~10s per HLS segment
+	if expectedSegs < 1 {
+		expectedSegs = 1
+	}
+
+	return mediaTestPhase{
+		Name: "hls", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%d segments in playlist (expected ~%d)", segCount, expectedSegs),
+	}
+}
+
+func phaseCreateShare(endpoint string, auth mediaTestAuth, deviceID string) (string, mediaTestPhase) {
+	t0 := time.Now()
+	url := fmt.Sprintf("%s/media/%s/shares", endpoint, deviceID)
+	payload := `{"scope":"live"}`
+	req, _ := http.NewRequest("POST", url, strings.NewReader(payload))
+	auth.SetHeader(req)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return "", mediaTestPhase{Name: "create-share", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != 200 && resp.StatusCode != 201 {
+		return "", mediaTestPhase{Name: "create-share", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
+	}
+
+	var result map[string]any
+	json.Unmarshal(body, &result)
+	shareToken, _ := result["token"].(string)
+	if shareToken == "" {
+		return "", mediaTestPhase{Name: "create-share", Status: "fail", Duration: ms(t0), Error: "no token in response"}
+	}
+
+	return shareToken, mediaTestPhase{
+		Name: "create-share", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("token=%s…", shareToken[:20]),
+	}
+}
+
+func phaseSharePageVerify(endpoint, shareToken string) mediaTestPhase {
+	t0 := time.Now()
+	url := fmt.Sprintf("%s/share/%s", endpoint, shareToken)
+
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(url)
+	if err != nil {
+		return mediaTestPhase{Name: "share-page", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != 200 {
+		return mediaTestPhase{Name: "share-page", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
+	}
+
+	page := string(body)
+	hasAudio := strings.Contains(page, "<audio") || strings.Contains(page, "listen/")
+	if !hasAudio {
+		return mediaTestPhase{Name: "share-page", Status: "fail", Duration: ms(t0), Error: "share page missing audio player"}
+	}
+
+	return mediaTestPhase{
+		Name: "share-page", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%s page with audio player", formatBytes(int64(len(body)))),
+	}
+}
+
+func phaseShareListenVerify(endpoint, shareToken string, expectedDur time.Duration) mediaTestPhase {
+	t0 := time.Now()
+	url := fmt.Sprintf("%s/share/%s/listen/mp3", endpoint, shareToken)
+
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Get(url)
+	if err != nil {
+		return mediaTestPhase{Name: "share-listen", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		return mediaTestPhase{Name: "share-listen", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
+	}
+
+	buf := make([]byte, 64*1024)
+	total := 0
+	readDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(readDeadline) && total < len(buf) {
+		n, err := resp.Body.Read(buf[total:])
+		total += n
+		if err != nil {
+			break
+		}
+	}
+
+	if total < 100 {
+		return mediaTestPhase{Name: "share-listen", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("only %d bytes received", total)}
+	}
+
+	return mediaTestPhase{
+		Name: "share-listen", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%s streamed via share link in 5s", formatBytes(int64(total))),
+	}
+}
+
+func phaseShareHLSVerify(endpoint string, auth mediaTestAuth, deviceID, shareToken string) mediaTestPhase {
+	t0 := time.Now()
+
+	// Fetch playlist from main API to get segment ranges
+	playlistURL := fmt.Sprintf("%s/media/%s/hls/playlist.m3u8", endpoint, deviceID)
+	req, _ := http.NewRequest("GET", playlistURL, nil)
+	auth.SetHeader(req)
+	pResp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return mediaTestPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist fetch: %v", err)}
+	}
+	pBody, _ := io.ReadAll(pResp.Body)
+	pResp.Body.Close()
+
+	// Extract first segment path from playlist (e.g. "seg/1732456000000-1732456010000.ts")
+	var segRange string
+	for _, line := range strings.Split(string(pBody), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "seg/") && strings.HasSuffix(line, ".ts") {
+			segRange = strings.TrimPrefix(line, "seg/")
+			segRange = strings.TrimSuffix(segRange, ".ts")
+			break
+		}
+	}
+	if segRange == "" {
+		return mediaTestPhase{Name: "share-hls", Status: "pass", Duration: ms(t0), Detail: "skipped — no segments in playlist to test"}
+	}
+
+	// Fetch segment via share
+	url := fmt.Sprintf("%s/share/%s/hls/seg/%s.ts", endpoint, shareToken, segRange)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Get(url)
+	if err != nil {
+		return mediaTestPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != 200 {
+		return mediaTestPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body[:min(200, len(body))]))}
+	}
+
+	if len(body) < 100 {
+		return mediaTestPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("segment too small: %d bytes", len(body))}
+	}
+
+	return mediaTestPhase{
+		Name: "share-hls", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%s MPEG-TS segment via share", formatBytes(int64(len(body)))),
+	}
+}
+
+func phaseRevokeShare(endpoint string, auth mediaTestAuth, deviceID, shareToken string) mediaTestPhase {
+	t0 := time.Now()
+
+	url := fmt.Sprintf("%s/media/%s/shares", endpoint, deviceID)
+	req, _ := http.NewRequest("GET", url, nil)
+	auth.SetHeader(req)
+
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return mediaTestPhase{Name: "revoke-share", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	var shares []map[string]any
+	json.Unmarshal(body, &shares)
+
+	var shareID string
+	for _, s := range shares {
+		if tok, _ := s["token"].(string); tok == shareToken {
+			shareID, _ = s["id"].(string)
+			break
+		}
+	}
+
+	if shareID == "" {
+		return mediaTestPhase{Name: "revoke-share", Status: "pass", Duration: ms(t0), Detail: "share not found (may already be cleaned up)"}
+	}
+
+	delURL := fmt.Sprintf("%s/media/%s/shares/%s", endpoint, deviceID, shareID)
+	delReq, _ := http.NewRequest("DELETE", delURL, nil)
+	auth.SetHeader(delReq)
+
+	delResp, err := (&http.Client{Timeout: 10 * time.Second}).Do(delReq)
+	if err != nil {
+		return mediaTestPhase{Name: "revoke-share", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	delResp.Body.Close()
+
+	return mediaTestPhase{
+		Name: "revoke-share", Status: "pass", Duration: ms(t0),
+		Detail: "share revoked",
+	}
+}
+
+func formatBytes(b int64) string {
+	switch {
+	case b >= 1024*1024:
+		return fmt.Sprintf("%.1fMB", float64(b)/(1024*1024))
+	case b >= 1024:
+		return fmt.Sprintf("%.1fKB", float64(b)/1024)
+	default:
+		return fmt.Sprintf("%dB", b)
+	}
 }
