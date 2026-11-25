@@ -2480,7 +2480,7 @@ func runWSShareScenario(c *client, result *mediaTestReport, endpoint string, aut
 		return finishTest(c, result, start)
 	}
 
-	ph = phaseWSStream(endpoint, auth, deviceID, 0, audioData, 20, 0, 0, dur)
+	ph = phaseWSStream(endpoint, auth, deviceID, 0, audioData, 20, 0, 2, dur) // codec 2 = PCM16
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 	if ph.Status == "fail" {
