@@ -2470,7 +2470,9 @@ func formatBytes(b int64) string {
 // --- ws-share: simulate user streaming video via WS, then sharing link ---
 
 func runWSShareScenario(c *client, result *mediaTestReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
-	// Phase 1: generate audio PCM (raw s16le 16kHz mono) + video H.264 (Annex B)
+	// Platform URL for share pages (share is served by the platform portal, not media engine)
+	platformURL := c.sdk.BaseURL()
+
 	audioData, videoData, ph := phaseGenerateAV(dur)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
@@ -2478,7 +2480,6 @@ func runWSShareScenario(c *client, result *mediaTestReport, endpoint string, aut
 		return finishTest(c, result, start)
 	}
 
-	// Phase 2: open WS for audio (lane 0) and stream
 	ph = phaseWSStream(endpoint, auth, deviceID, 0, audioData, 20, 0, 0, dur)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
@@ -2486,7 +2487,6 @@ func runWSShareScenario(c *client, result *mediaTestReport, endpoint string, aut
 		return finishTest(c, result, start)
 	}
 
-	// Phase 3: open WS for video (lane 10) and stream
 	ph = phaseWSStream(endpoint, auth, deviceID, 10, videoData, 100, 1, 16, dur)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
@@ -2494,7 +2494,6 @@ func runWSShareScenario(c *client, result *mediaTestReport, endpoint string, aut
 		return finishTest(c, result, start)
 	}
 
-	// Phase 4: wait for WAL flush (segments written to GCS after WS close)
 	ph = phaseWaitForEntries(endpoint, auth, deviceID, 30*time.Second)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
@@ -2502,12 +2501,10 @@ func runWSShareScenario(c *client, result *mediaTestReport, endpoint string, aut
 		return finishTest(c, result, start)
 	}
 
-	// Phase 5: verify HLS playlist
 	ph = phaseHLSVerify(endpoint, auth, deviceID, dur)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
-	// Phase 6: create share link
 	shareToken, ph := phaseCreateShare(endpoint, auth, deviceID)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
@@ -2515,28 +2512,30 @@ func runWSShareScenario(c *client, result *mediaTestReport, endpoint string, aut
 		return finishTest(c, result, start)
 	}
 
-	// Phase 7: verify share page
-	ph = phaseSharePageVerify(endpoint, shareToken)
+	// Verify share through the platform portal (not media engine)
+	ph = phaseSharePageVerify(platformURL, shareToken)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
-	// Phase 8: verify listen/mp3 through share
-	ph = phaseShareListenVerify(endpoint, shareToken, dur)
+	ph = phaseShareListenVerify(platformURL, shareToken, dur)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
-	// Phase 9: verify HLS through share
 	ph = phaseShareHLSVerify(endpoint, auth, deviceID, shareToken)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
-	// Print the share URL prominently
-	shareURL := fmt.Sprintf("%s/share/%s", endpoint, shareToken)
+	// Display the public share URL (always use the production platform domain)
+	publicPlatform := platformURL
+	if strings.Contains(publicPlatform, "localhost") || strings.Contains(publicPlatform, "127.0.0.1") {
+		publicPlatform = "https://platform.anandfactory.com"
+	}
+	shareURL := fmt.Sprintf("%s/share/%s", publicPlatform, shareToken)
 	if !c.jsonOutput {
-		fmt.Printf("\n  ┌─────────────────────────────────────────────────────────────┐\n")
-		fmt.Printf("  │  SHARE LINK: %-48s│\n", shareURL)
-		fmt.Printf("  │  Open in browser to watch the streamed video+audio         │\n")
-		fmt.Printf("  └─────────────────────────────────────────────────────────────┘\n\n")
+		fmt.Printf("\n  ┌──────────────────────────────────────────────────────────────────────────────────┐\n")
+		fmt.Printf("  │  SHARE LINK: %-68s│\n", shareURL)
+		fmt.Printf("  │  Open in browser to watch the streamed video+audio                              │\n")
+		fmt.Printf("  └──────────────────────────────────────────────────────────────────────────────────┘\n\n")
 	}
 
 	return finishTest(c, result, start)
