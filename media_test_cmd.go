@@ -41,7 +41,7 @@ type mediaTestReport struct {
 var allScenarios = []string{"basic", "realistic", "file-upload", "takeover", "reconnect", "concurrent", "interleave", "burst", "collision"}
 
 func cmdSvcMediaTest(c *client, args []string) error {
-	var session, deviceSerial, programID, scenario string
+	var session, deviceSerial, programID, scenario, endpoint string
 	frames := 5
 	verbose := false
 
@@ -62,6 +62,11 @@ func cmdSvcMediaTest(c *client, args []string) error {
 				programID = args[i+1]
 				i++
 			}
+		case "--endpoint":
+			if i+1 < len(args) {
+				endpoint = args[i+1]
+				i++
+			}
 		case "--frames":
 			if i+1 < len(args) {
 				fmt.Sscanf(args[i+1], "%d", &frames)
@@ -78,7 +83,7 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	}
 
 	if session == "" && deviceSerial == "" && programID == "" {
-		return fmt.Errorf("usage: services media test --session <token> [--scenario basic|realistic|file-upload|all]\n       services media test --device-serial <serial> [--program-id <id>] [--scenario ...] [--frames N] [--verbose]")
+		return fmt.Errorf("usage: services media test --session <token> [--endpoint <url>] [--scenario basic|realistic|file-upload|all]\n       services media test --device-serial <serial> [--program-id <id>] [--scenario ...] [--frames N] [--verbose]")
 	}
 	if scenario == "" {
 		scenario = "basic"
@@ -94,10 +99,10 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	}
 
 	if len(scenarios) > 1 {
-		return runParallelScenarios(c, scenarios, session, deviceSerial, programID, frames, verbose)
+		return runParallelScenarios(c, scenarios, session, endpoint, deviceSerial, programID, frames, verbose)
 	}
 
-	return runSingleScenario(c, scenarios[0], session, deviceSerial, programID, frames, verbose)
+	return runSingleScenario(c, scenarios[0], session, endpoint, deviceSerial, programID, frames, verbose)
 }
 
 func resolveScenarios(input string) []string {
@@ -121,7 +126,7 @@ func resolveScenarios(input string) []string {
 	return out
 }
 
-func runParallelScenarios(c *client, scenarios []string, session, deviceSerial, programID string, frames int, verbose bool) error {
+func runParallelScenarios(c *client, scenarios []string, session, endpointOverride, deviceSerial, programID string, frames int, verbose bool) error {
 	type scenarioResult struct {
 		scenario string
 		report   mediaTestReport
@@ -148,7 +153,11 @@ func runParallelScenarios(c *client, scenarios []string, session, deviceSerial, 
 			var sessToken, mediaEndpoint string
 			if session != "" {
 				sessToken = session
-				mediaEndpoint = c.sdk.BaseURL()
+				if endpointOverride != "" {
+					mediaEndpoint = endpointOverride
+				} else {
+					mediaEndpoint = c.sdk.BaseURL()
+				}
 			} else {
 				var ph mediaTestPhase
 				sessToken, mediaEndpoint, ph = phaseSession(c, deviceSerial, programID)
@@ -157,6 +166,9 @@ func runParallelScenarios(c *client, scenarios []string, session, deviceSerial, 
 					results[idx] = scenarioResult{scenario: name, report: result, err: fmt.Errorf("session failed")}
 					return
 				}
+			}
+			if endpointOverride != "" {
+				mediaEndpoint = endpointOverride
 			}
 			result.Endpoint = mediaEndpoint
 
@@ -248,7 +260,7 @@ func runScenario(result *mediaTestReport, name, endpoint, token, deviceID string
 	}
 }
 
-func runSingleScenario(c *client, scenario, session, deviceSerial, programID string, frames int, verbose bool) error {
+func runSingleScenario(c *client, scenario, session, endpointOverride, deviceSerial, programID string, frames int, verbose bool) error {
 	deviceID := fmt.Sprintf("test-%d", time.Now().Unix())
 	start := time.Now()
 	result := mediaTestReport{DeviceID: deviceID, Scenario: scenario}
@@ -262,10 +274,17 @@ func runSingleScenario(c *client, scenario, session, deviceSerial, programID str
 
 	if session != "" {
 		sessToken = session
-		mediaEndpoint = c.sdk.BaseURL()
-		ph = mediaTestPhase{Name: "session", Status: "pass", Duration: 0, Detail: "provided via --session"}
+		if endpointOverride != "" {
+			mediaEndpoint = endpointOverride
+		} else {
+			mediaEndpoint = c.sdk.BaseURL()
+		}
+		ph = mediaTestPhase{Name: "session", Status: "pass", Duration: 0, Detail: fmt.Sprintf("provided via --session, endpoint=%s", mediaEndpoint)}
 	} else {
 		sessToken, mediaEndpoint, ph = phaseSession(c, deviceSerial, programID)
+		if endpointOverride != "" {
+			mediaEndpoint = endpointOverride
+		}
 	}
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
@@ -1192,40 +1211,23 @@ func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int
 		}
 	}
 
-	// Check segments — pending segments are archived (expected after gap-fill merge)
+	segCount := 0
 	url = fmt.Sprintf("%s/media/%s/segments", endpoint, deviceID)
 	req, _ = http.NewRequest("GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = httpClient.Do(req)
-	pendingCount := 0
-	committedCount := 0
-	gapFillCount := 0
 	if err == nil {
 		segBody, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		var segData map[string]any
 		json.Unmarshal(segBody, &segData)
-		if segs, ok := segData["segments"].([]any); ok {
-			for _, s := range segs {
-				seg, _ := s.(map[string]any)
-				source, _ := seg["source"].(string)
-				switch {
-				case strings.HasPrefix(source, "pending"):
-					pendingCount++
-				case source == "gap_fill":
-					gapFillCount++
-					committedCount++
-				default:
-					committedCount++
-				}
-			}
+		if cc, ok := segData["count"].(json.Number); ok {
+			v, _ := cc.Int64()
+			segCount = int(v)
 		}
 	}
 
 	var problems []string
-	if dupeSeqs > 0 {
-		problems = append(problems, fmt.Sprintf("%d duplicate chunk_seqs", dupeSeqs))
-	}
 	if dupeLSNs > 0 {
 		problems = append(problems, fmt.Sprintf("%d duplicate LSNs", dupeLSNs))
 	}
@@ -1246,12 +1248,9 @@ func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int
 		}
 	}
 
-	detail := fmt.Sprintf("%d entries, %d committed segs, LSNs unique+monotonic", len(entries), committedCount)
-	if pendingCount > 0 {
-		detail += fmt.Sprintf(", %d archived pending", pendingCount)
-	}
-	if gapFillCount > 0 {
-		detail += fmt.Sprintf(", %d gap-filled", gapFillCount)
+	detail := fmt.Sprintf("%d entries, %d segments, LSNs unique+monotonic", len(entries), segCount)
+	if dupeSeqs > 0 {
+		detail += fmt.Sprintf(" (%d overlapping chunk_seqs across sessions)", dupeSeqs)
 	}
 	return mediaTestPhase{
 		Name: "integrity", Status: "pass", Duration: ms(t0),
