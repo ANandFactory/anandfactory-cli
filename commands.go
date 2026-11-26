@@ -396,6 +396,12 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdDeviceUpdate(c, args[1:])
 		case "activate":
 			return cmdDeviceActivate(c, args[1:])
+		case "recover":
+			return cmdDeviceRecover(c, args[1:])
+		case "reset":
+			return cmdDeviceReset(c, args[1:])
+		case "session":
+			return cmdDeviceSession(c, args[1:])
 		case "hardware-schema", "hw-schema":
 			return cmdDeviceHardwareSchema(c, args[1:])
 		case "templates", "tpl":
@@ -3126,18 +3132,80 @@ func cmdDeviceUpdate(c *client, args []string) error {
 func cmdDeviceActivate(c *client, args []string) error {
 	serial, err := needArg(args, 0, "serial")
 	if err != nil {
-		return fmt.Errorf("usage: devices activate <serial>")
+		return fmt.Errorf("usage: devices activate <serial> [activation_code]")
+	}
+	code := ""
+	if len(args) > 1 {
+		code = args[1]
 	}
 	if c.dryRun {
-		data, _ := c.dryRunResult("POST", "/devices/activate", map[string]string{"serial": serial})
+		data, _ := c.dryRunResult("POST", "/devices/activate", map[string]string{"serial": serial, "activation_code": code})
 		c.printResult(data)
 		return nil
 	}
-	device, err := c.sdk.ActivateDevice(c.ctx(), serial)
+	result, err := c.sdk.ActivateDevice(c.ctx(), serial, code)
 	if err != nil {
 		return err
 	}
-	c.printAnyResult(device)
+	c.printAnyResult(result)
+	return nil
+}
+
+func cmdDeviceRecover(c *client, args []string) error {
+	serial, err := needArg(args, 0, "serial")
+	if err != nil {
+		return fmt.Errorf("usage: devices recover <serial> <recovery_key>")
+	}
+	key, err := needArg(args, 1, "recovery_key")
+	if err != nil {
+		return fmt.Errorf("usage: devices recover <serial> <recovery_key>")
+	}
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/devices/recover", map[string]string{"serial": serial, "recovery_key": key})
+		c.printResult(data)
+		return nil
+	}
+	result, err := c.sdk.RecoverDevice(c.ctx(), serial, key)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
+	return nil
+}
+
+func cmdDeviceReset(c *client, args []string) error {
+	id, err := needArg(args, 0, "device_id")
+	if err != nil {
+		return fmt.Errorf("usage: devices reset <device_id>")
+	}
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", fmt.Sprintf("/devices/%s/reset", id), nil)
+		c.printResult(data)
+		return nil
+	}
+	result, err := c.sdk.ResetDevice(c.ctx(), id)
+	if err != nil {
+		return err
+	}
+	c.printResult([]byte(*result))
+	return nil
+}
+
+func cmdDeviceSession(c *client, args []string) error {
+	service, err := needArg(args, 0, "service")
+	if err != nil {
+		return fmt.Errorf("usage: devices session <service>  (e.g. media, transcribe, invoke)")
+	}
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/devices/sessions", map[string]string{"service": service})
+		c.printResult(data)
+		return nil
+	}
+	result, err := c.sdk.CreateDeviceSession(c.ctx(), service)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
 	return nil
 }
 
