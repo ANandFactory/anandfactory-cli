@@ -5195,7 +5195,7 @@ func cmdSvcMedia(c *client, args []string) error {
 
 func cmdFirmware(c *client, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("subcommand required: list, create, get, upload, download, test, promote, update, pause, resume, rollback, delete, compat-set, compat-delete, rule-add, rule-delete, meta-add, meta-delete, files, file-upload, file-download, file-delete, check, available, report")
+		return fmt.Errorf("subcommand required: list, create, get, upload, download, test, promote, update, pause, resume, rollback, delete, compat-set, compat-delete, rule-add, rule-delete, files, file-upload, file-download, file-delete, check, available, report")
 	}
 	switch args[0] {
 	case "list", "ls":
@@ -5460,46 +5460,6 @@ func cmdFirmware(c *client, args []string) error {
 			return err
 		}
 		c.printResult(data, "firmware", fwID, "rules")
-		return nil
-
-	case "meta-add":
-		fwID, err := needArg(args, 1, "firmware_id")
-		if err != nil {
-			return fmt.Errorf("usage: devices firmware meta-add <firmware_id> <key> <value> [--type string|number|bool|array]")
-		}
-		key, err := needArg(args, 2, "key")
-		if err != nil {
-			return fmt.Errorf("usage: devices firmware meta-add <firmware_id> <key> <value>")
-		}
-		val, err := needArg(args, 3, "value")
-		if err != nil {
-			return fmt.Errorf("usage: devices firmware meta-add <firmware_id> <key> <value>")
-		}
-		body := map[string]any{"key": key, "value": val}
-		if v := flagVal(os.Args, "--type"); v != "" {
-			body["type"] = v
-		}
-		data, err := c.post("/firmware/"+fwID+"/meta", body)
-		if err != nil {
-			return err
-		}
-		c.printResult(data, "firmware", fwID, "meta")
-		return nil
-
-	case "meta-delete":
-		fwID, err := needArg(args, 1, "firmware_id")
-		if err != nil {
-			return fmt.Errorf("usage: devices firmware meta-delete <firmware_id> <key>")
-		}
-		key, err := needArg(args, 2, "key")
-		if err != nil {
-			return fmt.Errorf("usage: devices firmware meta-delete <firmware_id> <key>")
-		}
-		data, err := c.del("/firmware/" + fwID + "/meta/" + key)
-		if err != nil {
-			return err
-		}
-		c.printResult(data, "firmware", fwID, "meta")
 		return nil
 
 	case "files":
