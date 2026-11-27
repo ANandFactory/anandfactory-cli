@@ -5195,7 +5195,7 @@ func cmdSvcMedia(c *client, args []string) error {
 
 func cmdFirmware(c *client, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("subcommand required: list, create, get, upload, test, promote, update, pause, resume, rollback, delete, check, available, report")
+		return fmt.Errorf("subcommand required: list, create, get, upload, download, test, promote, update, pause, resume, rollback, delete, compat-set, compat-delete, rule-add, rule-delete, meta-add, meta-delete, files, file-upload, file-download, file-delete, check, available, report")
 	}
 	switch args[0] {
 	case "list", "ls":
@@ -5369,6 +5369,195 @@ func cmdFirmware(c *client, args []string) error {
 			return err
 		}
 		c.printResult(data, "firmware", fwID)
+		return nil
+
+	case "download":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware download <firmware_id> [--output path]")
+		}
+		destPath := flagVal(os.Args, "--output")
+		if destPath == "" {
+			destPath = "."
+		}
+		return c.downloadFile("/firmware/"+fwID+"/download", destPath, true)
+
+	case "compat-set":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware compat-set <firmware_id> <key> <value> [--type string|number|bool|array]")
+		}
+		key, err := needArg(args, 2, "key")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware compat-set <firmware_id> <key> <value>")
+		}
+		val, err := needArg(args, 3, "value")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware compat-set <firmware_id> <key> <value>")
+		}
+		body := map[string]any{"key": key, "value": val}
+		if v := flagVal(os.Args, "--type"); v != "" {
+			body["type"] = v
+		}
+		data, err := c.post("/firmware/"+fwID+"/compat", body)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "compat")
+		return nil
+
+	case "compat-delete":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware compat-delete <firmware_id> <key>")
+		}
+		key, err := needArg(args, 2, "key")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware compat-delete <firmware_id> <key>")
+		}
+		data, err := c.del("/firmware/" + fwID + "/compat/" + key)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "compat")
+		return nil
+
+	case "rule-add":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware rule-add <firmware_id> <field> <op> <value>")
+		}
+		field, err := needArg(args, 2, "field")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware rule-add <firmware_id> <field> <op> <value>")
+		}
+		op, err := needArg(args, 3, "operator")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware rule-add <firmware_id> <field> <op> <value>")
+		}
+		val, err := needArg(args, 4, "value")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware rule-add <firmware_id> <field> <op> <value>")
+		}
+		data, err := c.post("/firmware/"+fwID+"/rules", map[string]any{"field": field, "op": op, "value": val})
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "rules")
+		return nil
+
+	case "rule-delete":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware rule-delete <firmware_id> <index>")
+		}
+		idx, err := needArg(args, 2, "index")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware rule-delete <firmware_id> <index>")
+		}
+		data, err := c.del("/firmware/" + fwID + "/rules/" + idx)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "rules")
+		return nil
+
+	case "meta-add":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware meta-add <firmware_id> <key> <value> [--type string|number|bool|array]")
+		}
+		key, err := needArg(args, 2, "key")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware meta-add <firmware_id> <key> <value>")
+		}
+		val, err := needArg(args, 3, "value")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware meta-add <firmware_id> <key> <value>")
+		}
+		body := map[string]any{"key": key, "value": val}
+		if v := flagVal(os.Args, "--type"); v != "" {
+			body["type"] = v
+		}
+		data, err := c.post("/firmware/"+fwID+"/meta", body)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "meta")
+		return nil
+
+	case "meta-delete":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware meta-delete <firmware_id> <key>")
+		}
+		key, err := needArg(args, 2, "key")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware meta-delete <firmware_id> <key>")
+		}
+		data, err := c.del("/firmware/" + fwID + "/meta/" + key)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "meta")
+		return nil
+
+	case "files":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware files <firmware_id>")
+		}
+		data, err := c.get("/firmware/" + fwID + "/files")
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "files")
+		return nil
+
+	case "file-upload":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware file-upload <firmware_id> <file_path> [--category artifact|hex|doc] [--description text]")
+		}
+		filePath, err := needArg(args, 2, "file_path")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware file-upload <firmware_id> <file_path>")
+		}
+		var extras []string
+		if v := flagVal(os.Args, "--category"); v != "" {
+			extras = append(extras, "category", v)
+		}
+		if v := flagVal(os.Args, "--description"); v != "" {
+			extras = append(extras, "description", v)
+		}
+		data, err := c.uploadFile("/firmware/"+fwID+"/files", "file", filePath, "", extras...)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "files")
+		return nil
+
+	case "file-download":
+		fileID, err := needArg(args, 1, "file_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware file-download <file_id> [--output path]")
+		}
+		destPath := flagVal(os.Args, "--output")
+		if destPath == "" {
+			destPath = "."
+		}
+		return c.downloadFile("/firmware-files/"+fileID+"/download", destPath, true)
+
+	case "file-delete":
+		fileID, err := needArg(args, 1, "file_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware file-delete <file_id>")
+		}
+		data, err := c.del("/firmware-files/" + fileID)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware-files", fileID)
 		return nil
 
 	case "check":
