@@ -406,6 +406,10 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdDeviceHardwareSchema(c, args[1:])
 		case "templates", "tpl":
 			return cmdDeviceTemplates(c, args[1:])
+		case "firmware", "fw":
+			return cmdFirmware(c, args[1:])
+		case "groups":
+			return cmdDeviceGroups(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: devices %s", args[0])
 		}
@@ -5184,6 +5188,330 @@ func cmdSvcMedia(c *client, args []string) error {
 
 	default:
 		return fmt.Errorf("unknown subcommand: services media %s", args[0])
+	}
+}
+
+// --- Firmware OTA commands ---
+
+func cmdFirmware(c *client, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("subcommand required: list, create, get, upload, test, promote, update, pause, resume, rollback, delete, check, available, report")
+	}
+	switch args[0] {
+	case "list", "ls":
+		productID, err := needArg(args, 1, "product_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware list <product_id>")
+		}
+		data, err := c.get("/products/" + productID + "/firmware")
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "products", productID, "firmware")
+		return nil
+
+	case "create":
+		productID, err := needArg(args, 1, "product_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware create <product_id> <version> [--channel stable|beta|canary] [--notes text] [--test-group-id id]")
+		}
+		version, err := needArg(args, 2, "version")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware create <product_id> <version>")
+		}
+		body := map[string]any{"version": version}
+		if v := flagVal(os.Args, "--channel"); v != "" {
+			body["channel"] = v
+		}
+		if v := flagVal(os.Args, "--notes"); v != "" {
+			body["release_notes"] = v
+		}
+		if v := flagVal(os.Args, "--test-group-id"); v != "" {
+			body["test_group_id"] = v
+		}
+		data, err := c.post("/products/"+productID+"/firmware", body)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "products", productID, "firmware")
+		return nil
+
+	case "get":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware get <firmware_id>")
+		}
+		data, err := c.get("/firmware/" + fwID)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID)
+		return nil
+
+	case "upload":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware upload <firmware_id> <file_path>")
+		}
+		filePath, err := needArg(args, 2, "file_path")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware upload <firmware_id> <file_path>")
+		}
+		data, err := c.uploadFile("/firmware/"+fwID+"/binary", "binary", filePath, "firmware")
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "binary")
+		return nil
+
+	case "test":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware test <firmware_id>")
+		}
+		data, err := c.post("/firmware/"+fwID+"/test", nil)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "test")
+		return nil
+
+	case "promote":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware promote <firmware_id> [--rollout-percent 5]")
+		}
+		body := map[string]any{}
+		if v := flagVal(os.Args, "--rollout-percent"); v != "" {
+			pct, _ := strconv.Atoi(v)
+			body["rollout_percent"] = pct
+		}
+		data, err := c.post("/firmware/"+fwID+"/promote", body)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "promote")
+		return nil
+
+	case "update":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware update <firmware_id> [--rollout-percent N] [--notes text] [--channel ch]")
+		}
+		body := map[string]any{}
+		if v := flagVal(os.Args, "--rollout-percent"); v != "" {
+			pct, _ := strconv.Atoi(v)
+			body["rollout_percent"] = pct
+		}
+		if v := flagVal(os.Args, "--notes"); v != "" {
+			body["release_notes"] = v
+		}
+		if v := flagVal(os.Args, "--channel"); v != "" {
+			body["channel"] = v
+		}
+		if v := flagVal(os.Args, "--test-group-id"); v != "" {
+			body["test_group_id"] = v
+		}
+		data, err := c.patch("/firmware/"+fwID, body)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID)
+		return nil
+
+	case "pause":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware pause <firmware_id> [--reason text]")
+		}
+		body := map[string]any{}
+		if v := flagVal(os.Args, "--reason"); v != "" {
+			body["reason"] = v
+		}
+		data, err := c.post("/firmware/"+fwID+"/pause", body)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "pause")
+		return nil
+
+	case "resume":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware resume <firmware_id>")
+		}
+		data, err := c.post("/firmware/"+fwID+"/resume", nil)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "resume")
+		return nil
+
+	case "rollback":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware rollback <firmware_id>")
+		}
+		data, err := c.post("/firmware/"+fwID+"/rollback", nil)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID, "rollback")
+		return nil
+
+	case "delete":
+		fwID, err := needArg(args, 1, "firmware_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware delete <firmware_id>")
+		}
+		data, err := c.del("/firmware/" + fwID)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "firmware", fwID)
+		return nil
+
+	case "check":
+		body := map[string]any{}
+		if v := flagVal(os.Args, "--firmware-version"); v != "" {
+			body["firmware_version"] = v
+		}
+		data, err := c.post("/devices/firmware/check", body)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "devices", "firmware", "check")
+		return nil
+
+	case "available":
+		data, err := c.get("/devices/firmware")
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "devices", "firmware")
+		return nil
+
+	case "report":
+		fwID, err := needArg(args, 1, "firmware_version_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware report <firmware_version_id> <status> [--error text]")
+		}
+		status, err := needArg(args, 2, "status")
+		if err != nil {
+			return fmt.Errorf("usage: devices firmware report <firmware_version_id> <status>  (downloaded|installed|failed|rolled_back)")
+		}
+		body := map[string]any{
+			"firmware_version_id": fwID,
+			"status":             status,
+		}
+		if v := flagVal(os.Args, "--error"); v != "" {
+			body["error_message"] = v
+		}
+		data, err := c.post("/devices/firmware/report", body)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "devices", "firmware", "report")
+		return nil
+
+	default:
+		return fmt.Errorf("unknown subcommand: devices firmware %s", args[0])
+	}
+}
+
+// --- Device Groups commands ---
+
+func cmdDeviceGroups(c *client, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("subcommand required: list, create, get, delete, add-member, remove-member")
+	}
+	switch args[0] {
+	case "list", "ls":
+		productID, err := needArg(args, 1, "product_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices groups list <product_id>")
+		}
+		data, err := c.get("/products/" + productID + "/device-groups")
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "products", productID, "device-groups")
+		return nil
+
+	case "create":
+		productID, err := needArg(args, 1, "product_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices groups create <product_id> <name>")
+		}
+		name, err := needArg(args, 2, "name")
+		if err != nil {
+			return fmt.Errorf("usage: devices groups create <product_id> <name>")
+		}
+		data, err := c.post("/products/"+productID+"/device-groups", map[string]string{"name": name})
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "products", productID, "device-groups")
+		return nil
+
+	case "get":
+		groupID, err := needArg(args, 1, "group_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices groups get <group_id>")
+		}
+		data, err := c.get("/device-groups/" + groupID)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "device-groups", groupID)
+		return nil
+
+	case "delete":
+		groupID, err := needArg(args, 1, "group_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices groups delete <group_id>")
+		}
+		data, err := c.del("/device-groups/" + groupID)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "device-groups", groupID)
+		return nil
+
+	case "add-member", "add":
+		groupID, err := needArg(args, 1, "group_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices groups add-member <group_id> <device_id>")
+		}
+		deviceID, err := needArg(args, 2, "device_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices groups add-member <group_id> <device_id>")
+		}
+		data, err := c.post("/device-groups/"+groupID+"/members", map[string]string{"device_id": deviceID})
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "device-groups", groupID, "members")
+		return nil
+
+	case "remove-member", "remove":
+		groupID, err := needArg(args, 1, "group_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices groups remove-member <group_id> <device_id>")
+		}
+		deviceID, err := needArg(args, 2, "device_id")
+		if err != nil {
+			return fmt.Errorf("usage: devices groups remove-member <group_id> <device_id>")
+		}
+		data, err := c.del("/device-groups/" + groupID + "/members/" + deviceID)
+		if err != nil {
+			return err
+		}
+		c.printResult(data, "device-groups", groupID, "members")
+		return nil
+
+	default:
+		return fmt.Errorf("unknown subcommand: devices groups %s", args[0])
 	}
 }
 
