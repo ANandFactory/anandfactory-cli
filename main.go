@@ -661,30 +661,8 @@ func (c *client) printJSON(data []byte) {
 }
 
 func (c *client) printResult(data []byte, breadcrumbs ...string) {
-	if c.jsonOutput {
-		if len(breadcrumbs) > 0 {
-			var wrapper map[string]any
-			if json.Unmarshal(data, &wrapper) == nil {
-				wrapper["_next"] = breadcrumbs
-				if out, err := json.MarshalIndent(wrapper, "", "  "); err == nil {
-					fmt.Println(string(out))
-					return
-				}
-			}
-			var arr []any
-			if json.Unmarshal(data, &arr) == nil {
-				envelope := map[string]any{"items": arr, "_next": breadcrumbs}
-				if out, err := json.MarshalIndent(envelope, "", "  "); err == nil {
-					fmt.Println(string(out))
-					return
-				}
-			}
-		}
-		c.printJSON(data)
-		return
-	}
 	c.printJSON(data)
-	if len(breadcrumbs) > 0 {
+	if !c.jsonOutput && len(breadcrumbs) > 0 {
 		fmt.Fprintf(os.Stderr, "\n--- next steps ---\n")
 		for _, b := range breadcrumbs {
 			fmt.Fprintf(os.Stderr, "  %s\n", b)
