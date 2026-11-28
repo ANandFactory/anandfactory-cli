@@ -396,6 +396,10 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdDeviceUpdate(c, args[1:])
 		case "activate":
 			return cmdDeviceActivate(c, args[1:])
+		case "bind":
+			return cmdDeviceBind(c, args[1:])
+		case "unbind":
+			return cmdDeviceUnbind(c, args[1:])
 		case "recover":
 			return cmdDeviceRecover(c, args[1:])
 		case "reset":
@@ -3174,6 +3178,46 @@ func cmdDeviceRecover(c *client, args []string) error {
 		return err
 	}
 	c.printAnyResult(result)
+	return nil
+}
+
+func cmdDeviceBind(c *client, args []string) error {
+	serial, err := needArg(args, 0, "serial")
+	if err != nil {
+		return fmt.Errorf("usage: devices bind <serial> <bind_id>")
+	}
+	bindID, err := needArg(args, 1, "bind_id")
+	if err != nil {
+		return fmt.Errorf("usage: devices bind <serial> <bind_id>")
+	}
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/devices/bind", map[string]string{"serial": serial, "bind_id": bindID})
+		c.printResult(data)
+		return nil
+	}
+	result, err := c.sdk.BindDevice(c.ctx(), serial, bindID)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
+	return nil
+}
+
+func cmdDeviceUnbind(c *client, args []string) error {
+	serial, err := needArg(args, 0, "serial")
+	if err != nil {
+		return fmt.Errorf("usage: devices unbind <serial>")
+	}
+	if c.dryRun {
+		data, _ := c.dryRunResult("POST", "/devices/unbind", map[string]string{"serial": serial})
+		c.printResult(data)
+		return nil
+	}
+	result, err := c.sdk.UnbindDevice(c.ctx(), serial)
+	if err != nil {
+		return err
+	}
+	c.printResult([]byte(*result))
 	return nil
 }
 
