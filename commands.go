@@ -5267,11 +5267,10 @@ func cmdSvcMedia(c *client, args []string) error {
 					device = args[i+1]
 				}
 			}
-			path := "/services/media/recordings/stream"
-			if device != "" {
-				path += "?device=" + device
+			if device == "" {
+				return fmt.Errorf("usage: services media recordings stream --device <root_id>")
 			}
-			return c.streamSSE(path)
+			return c.streamSSE("/services/media/recordings/stream?device=" + device)
 		default:
 			return fmt.Errorf("unknown subcommand: services media recordings %s", args[1])
 		}
