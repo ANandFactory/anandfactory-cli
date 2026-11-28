@@ -5227,6 +5227,76 @@ func cmdSvcMedia(c *client, args []string) error {
 			return fmt.Errorf("unknown subcommand: services media shares %s", args[1])
 		}
 
+	case "recordings":
+		if len(args) < 2 {
+			return fmt.Errorf("subcommand required: list, get, delete")
+		}
+		switch args[1] {
+		case "list", "ls":
+			rootID, status := "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--status":
+					status = args[i+1]
+				}
+			}
+			if rootID == "" {
+				return fmt.Errorf("usage: services media recordings list --root-id <root_id> [--status active|complete]")
+			}
+			path := fmt.Sprintf("/services/media/recordings?root_id=%s", url.PathEscape(rootID))
+			if status != "" {
+				path += "&status=" + url.PathEscape(status)
+			}
+			data, err := c.get(path)
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "recordings")
+			return nil
+		case "get":
+			rootID, recID := "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--id":
+					recID = args[i+1]
+				}
+			}
+			if rootID == "" || recID == "" {
+				return fmt.Errorf("usage: services media recordings get --root-id <root_id> --id <recording_id>")
+			}
+			data, err := c.get(fmt.Sprintf("/services/media/recordings/%s?root_id=%s", url.PathEscape(recID), url.PathEscape(rootID)))
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "recordings", recID)
+			return nil
+		case "delete", "rm":
+			rootID, recID := "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--id":
+					recID = args[i+1]
+				}
+			}
+			if rootID == "" || recID == "" {
+				return fmt.Errorf("usage: services media recordings delete --root-id <root_id> --id <recording_id>")
+			}
+			data, err := c.del(fmt.Sprintf("/services/media/recordings/%s?root_id=%s", url.PathEscape(recID), url.PathEscape(rootID)))
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "recordings", "delete")
+			return nil
+		default:
+			return fmt.Errorf("unknown subcommand: services media recordings %s", args[1])
+		}
+
 	case "test":
 		return cmdSvcMediaTest(c, args[1:])
 
