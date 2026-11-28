@@ -4432,7 +4432,7 @@ func cmdTaskLogs(c *client, id string) error {
 
 func cmdSvcMedia(c *client, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks, shares, transcode, sync, stream, download, playback, hls, export, pending, upload, test")
+		return fmt.Errorf("subcommand required: devices, segments, entries, status, transcripts, hooks, shares, recordings, transcode, sync, stream, download, playback, hls, export, pending, upload, test")
 	}
 	switch args[0] {
 	case "devices":
@@ -5225,6 +5225,55 @@ func cmdSvcMedia(c *client, args []string) error {
 			return nil
 		default:
 			return fmt.Errorf("unknown subcommand: services media shares %s", args[1])
+		}
+
+	case "recordings":
+		if len(args) < 2 {
+			return fmt.Errorf("subcommand required: list, stream")
+		}
+		switch args[1] {
+		case "list", "ls":
+			rootID, status, limit := "", "", ""
+			for i := 2; i < len(args)-1; i += 2 {
+				switch args[i] {
+				case "--root-id":
+					rootID = args[i+1]
+				case "--status":
+					status = args[i+1]
+				case "--limit":
+					limit = args[i+1]
+				}
+			}
+			if rootID == "" {
+				return fmt.Errorf("usage: services media recordings list --root-id <root_id> [--status active|complete] [--limit 50]")
+			}
+			path := fmt.Sprintf("/services/media/recordings?root_id=%s", rootID)
+			if status != "" {
+				path += "&status=" + status
+			}
+			if limit != "" {
+				path += "&limit=" + limit
+			}
+			data, err := c.get(path)
+			if err != nil {
+				return err
+			}
+			c.printResult(data, "services", "media", "recordings")
+			return nil
+		case "stream":
+			device := ""
+			for i := 2; i < len(args)-1; i += 2 {
+				if args[i] == "--device" {
+					device = args[i+1]
+				}
+			}
+			path := "/services/media/recordings/stream"
+			if device != "" {
+				path += "?device=" + device
+			}
+			return c.streamSSE(path)
+		default:
+			return fmt.Errorf("unknown subcommand: services media recordings %s", args[1])
 		}
 
 	case "test":

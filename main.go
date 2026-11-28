@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -570,6 +571,38 @@ func (c *client) del(path string) ([]byte, error) {
 		return c.dryRunResult("DELETE", path, nil)
 	}
 	return c.raw.Delete(c.ctx(), path)
+}
+
+func (c *client) streamSSE(path string) error {
+	url := c.sdk.BaseURL() + "/api/v1" + path
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.sdk.Token())
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := (&http.Client{Timeout: 0}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("SSE stream failed (%d): %s", resp.StatusCode, string(body))
+	}
+	buf := make([]byte, 4096)
+	for {
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			os.Stdout.Write(buf[:n])
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
 }
 
 func (c *client) dryRunResult(method, path string, body any) ([]byte, error) {
