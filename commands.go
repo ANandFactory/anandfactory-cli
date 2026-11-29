@@ -441,7 +441,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "services", "ai":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, billing, budgets, sessions, bundles, media")
+			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, billing, budgets, sessions, bundles, media, vault")
 		}
 		switch args[0] {
 		case "invoke":
@@ -554,6 +554,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			}
 		case "media":
 			return cmdSvcMedia(c, args[1:])
+		case "vault":
+			return cmdSvcVault(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: services %s", args[0])
 		}
@@ -5280,6 +5282,173 @@ func cmdSvcMedia(c *client, args []string) error {
 
 	default:
 		return fmt.Errorf("unknown subcommand: services media %s", args[0])
+	}
+}
+
+// --- Vault (storage infra) commands ---
+
+func cmdSvcVault(c *client, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("subcommand required: devices, entries, segments, status, download, hooks, shares")
+	}
+	switch args[0] {
+	case "devices":
+		data, err := c.get("/services/vault/devices")
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+
+	case "entries":
+		rootID := ""
+		afterLSN := ""
+		limit := ""
+		lanes := ""
+		for i := 1; i < len(args)-1; i += 2 {
+			switch args[i] {
+			case "--root-id":
+				rootID = args[i+1]
+			case "--after-lsn":
+				afterLSN = args[i+1]
+			case "--limit":
+				limit = args[i+1]
+			case "--lanes":
+				lanes = args[i+1]
+			}
+		}
+		if rootID == "" {
+			return fmt.Errorf("usage: services vault entries --root-id <root_id> [--after-lsn <lsn>] [--limit <n>] [--lanes <0,10>]")
+		}
+		path := fmt.Sprintf("/services/vault/entries?root_id=%s", rootID)
+		if afterLSN != "" {
+			path += "&after_lsn=" + afterLSN
+		}
+		if limit != "" {
+			path += "&limit=" + limit
+		}
+		if lanes != "" {
+			path += "&lanes=" + lanes
+		}
+		data, err := c.get(path)
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+
+	case "segments":
+		rootID := ""
+		for i := 1; i < len(args)-1; i += 2 {
+			if args[i] == "--root-id" {
+				rootID = args[i+1]
+			}
+		}
+		if rootID == "" {
+			return fmt.Errorf("usage: services vault segments --root-id <root_id>")
+		}
+		data, err := c.get(fmt.Sprintf("/services/vault/segments?root_id=%s", rootID))
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+
+	case "status":
+		rootID := ""
+		for i := 1; i < len(args)-1; i += 2 {
+			if args[i] == "--root-id" {
+				rootID = args[i+1]
+			}
+		}
+		if rootID == "" {
+			return fmt.Errorf("usage: services vault status --root-id <root_id>")
+		}
+		data, err := c.get(fmt.Sprintf("/services/vault/status?root_id=%s", rootID))
+		if err != nil {
+			return err
+		}
+		c.printResult(data)
+		return nil
+
+	case "hooks":
+		if len(args) < 2 {
+			data, err := c.get("/services/vault/hooks")
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		}
+		switch args[1] {
+		case "list":
+			data, err := c.get("/services/vault/hooks")
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		case "get":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services vault hooks get <hook-name>")
+			}
+			data, err := c.get(fmt.Sprintf("/services/vault/hooks/%s", url.PathEscape(args[2])))
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		case "metrics":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services vault hooks metrics <hook-name>")
+			}
+			data, err := c.get(fmt.Sprintf("/services/vault/hooks/%s/metrics", url.PathEscape(args[2])))
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		case "delete":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: services vault hooks delete <hook-name>")
+			}
+			data, err := c.del(fmt.Sprintf("/services/vault/hooks/%s", url.PathEscape(args[2])))
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		default:
+			return fmt.Errorf("unknown subcommand: services vault hooks %s", args[1])
+		}
+
+	case "shares":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: services vault shares [list|create|revoke|metrics] --root-id <root_id>")
+		}
+		rootID := ""
+		for i := 2; i < len(args)-1; i += 2 {
+			if args[i] == "--root-id" {
+				rootID = args[i+1]
+			}
+		}
+		switch args[1] {
+		case "list":
+			if rootID == "" {
+				return fmt.Errorf("usage: services vault shares list --root-id <root_id>")
+			}
+			data, err := c.get(fmt.Sprintf("/services/vault/shares?root_id=%s", rootID))
+			if err != nil {
+				return err
+			}
+			c.printResult(data)
+			return nil
+		default:
+			return fmt.Errorf("unknown subcommand: services vault shares %s", args[1])
+		}
+
+	default:
+		return fmt.Errorf("unknown subcommand: services vault %s", args[0])
 	}
 }
 
