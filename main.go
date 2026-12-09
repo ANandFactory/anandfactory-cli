@@ -15,6 +15,14 @@ import (
 	"time"
 
 	anandfactory "anandfactory/sdk"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const cliVersion = "0.8.0"
@@ -24,6 +32,9 @@ type client struct {
 	raw        *anandfactory.RawClient
 	jsonOutput bool
 	dryRun     bool
+	tracing    bool
+	tp         *sdktrace.TracerProvider
+	tracer     trace.Tracer
 }
 
 // stripGlobalFlags removes --org/--url/--token/--json/--dry-run (and their values)
@@ -39,7 +50,7 @@ func stripGlobalFlags(args []string) []string {
 		switch a {
 		case "--org", "--url", "--token":
 			skip = true // consume the next arg (the value)
-		case "--json", "--output-json", "--dry-run":
+		case "--json", "--output-json", "--dry-run", "--trace":
 			// no value to consume
 		default:
 			out = append(out, a)
@@ -92,9 +103,11 @@ func main() {
 	}
 
 	if err := dispatch(c, cmd, args[1:]); err != nil {
+		c.shutdown()
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
+	c.shutdown()
 }
 
 func printUsage() {
@@ -256,6 +269,7 @@ Global flags:
   --json            Machine-readable JSON output (alias: --output-json)
   --output-json     Same as --json
   --dry-run         Validate without executing (mutations only)
+  --trace           Enable OpenTelemetry tracing (prints spans to stderr)
 
 Multi-org setup:
   configure --org <name> --token <tok> [--url <url>] [--default]
@@ -334,12 +348,16 @@ func newClient() (*client, error) {
 
 	jsonOutput := false
 	dryRun := false
+	tracing := false
 	for _, a := range os.Args {
 		if a == "--json" || a == "--output-json" {
 			jsonOutput = true
 		}
 		if a == "--dry-run" {
 			dryRun = true
+		}
+		if a == "--trace" {
+			tracing = true
 		}
 	}
 
@@ -354,12 +372,37 @@ func newClient() (*client, error) {
 		WithUserAgent("anandfactory-cli/" + cliVersion).
 		WithPollPolicy(poll)
 
-	return &client{
+	c := &client{
 		sdk:        sdk,
 		raw:        sdk.Raw(),
 		jsonOutput: jsonOutput,
 		dryRun:     dryRun,
-	}, nil
+		tracing:    tracing,
+	}
+
+	if tracing {
+		exp, err := stdouttrace.New(stdouttrace.WithPrettyPrint(), stdouttrace.WithWriter(os.Stderr))
+		if err == nil {
+			res, _ := resource.New(context.Background(),
+				resource.WithAttributes(
+					semconv.ServiceNameKey.String("anandfactory-cli"),
+					semconv.ServiceVersionKey.String(cliVersion),
+				),
+			)
+			c.tp = sdktrace.NewTracerProvider(
+				sdktrace.WithSyncer(exp),
+				sdktrace.WithResource(res),
+			)
+			otel.SetTracerProvider(c.tp)
+			otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+				propagation.TraceContext{},
+				propagation.Baggage{},
+			))
+			c.tracer = c.tp.Tracer("anandfactory-cli")
+		}
+	}
+
+	return c, nil
 }
 
 type orgProfile struct {
@@ -532,7 +575,19 @@ func cmdConfigure(args []string) {
 
 // --- HTTP helpers (delegated to SDK transport) ---
 
-func (c *client) ctx() context.Context { return context.Background() }
+func (c *client) ctx() context.Context {
+	if c.tracer != nil {
+		ctx, _ := c.tracer.Start(context.Background(), "cli.command")
+		return ctx
+	}
+	return context.Background()
+}
+
+func (c *client) shutdown() {
+	if c.tp != nil {
+		c.tp.Shutdown(context.Background())
+	}
+}
 
 func (c *client) get(path string) ([]byte, error) {
 	return c.raw.Get(c.ctx(), path)
@@ -929,7 +984,7 @@ func stripFlags(args []string) []string {
 			skip = true
 			continue
 		}
-		if a == "--json" || a == "--output-json" || a == "--dry-run" {
+		if a == "--json" || a == "--output-json" || a == "--dry-run" || a == "--trace" {
 			continue
 		}
 		if strings.HasPrefix(a, "--") {
