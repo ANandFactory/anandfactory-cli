@@ -41,6 +41,12 @@ func dispatch(c *client, cmd string, args []string) error {
 		args = stripFlags(args)
 	}
 
+	spanName := cmd
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		spanName = cmd + "." + args[0]
+	}
+	c.startCommand(spanName)
+
 	switch cmd {
 	case "stats":
 		return cmdStats(c)

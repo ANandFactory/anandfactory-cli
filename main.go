@@ -35,6 +35,8 @@ type client struct {
 	tracing    bool
 	tp         *sdktrace.TracerProvider
 	tracer     trace.Tracer
+	cmdCtx     context.Context
+	cmdSpan    trace.Span
 }
 
 // stripGlobalFlags removes --org/--url/--token/--json/--dry-run (and their values)
@@ -575,15 +577,25 @@ func cmdConfigure(args []string) {
 
 // --- HTTP helpers (delegated to SDK transport) ---
 
-func (c *client) ctx() context.Context {
+func (c *client) startCommand(name string) {
 	if c.tracer != nil {
-		ctx, _ := c.tracer.Start(context.Background(), "cli.command")
-		return ctx
+		ctx, span := c.tracer.Start(context.Background(), "cli."+name)
+		c.cmdCtx = ctx
+		c.cmdSpan = span
+	}
+}
+
+func (c *client) ctx() context.Context {
+	if c.cmdCtx != nil {
+		return c.cmdCtx
 	}
 	return context.Background()
 }
 
 func (c *client) shutdown() {
+	if c.cmdSpan != nil {
+		c.cmdSpan.End()
+	}
 	if c.tp != nil {
 		c.tp.Shutdown(context.Background())
 	}
