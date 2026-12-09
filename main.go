@@ -17,7 +17,7 @@ import (
 	anandfactory "anandfactory/sdk"
 
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -32,7 +32,6 @@ type client struct {
 	raw        *anandfactory.RawClient
 	jsonOutput bool
 	dryRun     bool
-	tracing    bool
 	tp         *sdktrace.TracerProvider
 	tracer     trace.Tracer
 	cmdCtx     context.Context
@@ -52,7 +51,7 @@ func stripGlobalFlags(args []string) []string {
 		switch a {
 		case "--org", "--url", "--token":
 			skip = true // consume the next arg (the value)
-		case "--json", "--output-json", "--dry-run", "--trace":
+		case "--json", "--output-json", "--dry-run":
 			// no value to consume
 		default:
 			out = append(out, a)
@@ -210,9 +209,13 @@ Commands:
   orgs list                   List organizations
   orgs create <name>          Create an organization
   orgs get <id>               Get organization detail
+  orgs update <id> [mfg_code=X] [name=X]  Update org
   orgs regen <id>             Regenerate org token
   orgs logo <id> <file>       Upload org logo
   orgs delete <id>            Delete an organization
+  orgs manufacturers list <id>              List manufacturer relationships
+  orgs manufacturers add <id> <other> <role> <code>  Add relationship
+  orgs manufacturers remove <id> <other>    Remove relationship
 
   devices list [--product <id>]                 List devices
   devices provision <pid> <persistent_id> <station_id> ...  Provision a device
@@ -275,7 +278,6 @@ Global flags:
   --json            Machine-readable JSON output (alias: --output-json)
   --output-json     Same as --json
   --dry-run         Validate without executing (mutations only)
-  --trace           Enable OpenTelemetry tracing (prints spans to stderr)
 
 Multi-org setup:
   configure --org <name> --token <tok> [--url <url>] [--default]
@@ -354,16 +356,12 @@ func newClient() (*client, error) {
 
 	jsonOutput := false
 	dryRun := false
-	tracing := false
 	for _, a := range os.Args {
 		if a == "--json" || a == "--output-json" {
 			jsonOutput = true
 		}
 		if a == "--dry-run" {
 			dryRun = true
-		}
-		if a == "--trace" {
-			tracing = true
 		}
 	}
 
@@ -383,29 +381,32 @@ func newClient() (*client, error) {
 		raw:        sdk.Raw(),
 		jsonOutput: jsonOutput,
 		dryRun:     dryRun,
-		tracing:    tracing,
 	}
 
-	if tracing {
-		exp, err := stdouttrace.New(stdouttrace.WithPrettyPrint(), stdouttrace.WithWriter(os.Stderr))
-		if err == nil {
-			res, _ := resource.New(context.Background(),
-				resource.WithAttributes(
-					semconv.ServiceNameKey.String("anandfactory-cli"),
-					semconv.ServiceVersionKey.String(cliVersion),
-				),
-			)
-			c.tp = sdktrace.NewTracerProvider(
-				sdktrace.WithSyncer(exp),
-				sdktrace.WithResource(res),
-			)
-			otel.SetTracerProvider(c.tp)
-			otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
-				propagation.TraceContext{},
-				propagation.Baggage{},
-			))
-			c.tracer = c.tp.Tracer("anandfactory-cli")
-		}
+	otlpEndpoint := strings.TrimPrefix(strings.TrimPrefix(url, "https://"), "http://")
+	exp, err := otlptracehttp.New(context.Background(),
+		otlptracehttp.WithEndpoint(otlpEndpoint),
+		otlptracehttp.WithURLPath("/api/v1/traces/ingest"),
+		otlptracehttp.WithInsecure(),
+		otlptracehttp.WithHeaders(map[string]string{"Authorization": "Bearer " + token}),
+	)
+	if err == nil {
+		res, _ := resource.New(context.Background(),
+			resource.WithAttributes(
+				semconv.ServiceNameKey.String("anandfactory-cli"),
+				semconv.ServiceVersionKey.String(cliVersion),
+			),
+		)
+		c.tp = sdktrace.NewTracerProvider(
+			sdktrace.WithBatcher(exp),
+			sdktrace.WithResource(res),
+		)
+		otel.SetTracerProvider(c.tp)
+		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+			propagation.TraceContext{},
+			propagation.Baggage{},
+		))
+		c.tracer = c.tp.Tracer("anandfactory-cli")
 	}
 
 	return c, nil
@@ -601,7 +602,9 @@ func (c *client) shutdown() {
 		c.cmdSpan.End()
 	}
 	if c.tp != nil {
-		c.tp.Shutdown(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		c.tp.Shutdown(ctx)
 	}
 }
 
@@ -863,6 +866,10 @@ var commandRegistry = []cmdDef{
 	{"orgs regen", "POST", "/orgs/:id/regen", "Regenerate org token", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
 	{"orgs logo", "POST", "/orgs/:id/logo", "Upload org logo", []paramSchema{{"id", "uuid", true, "Org ID"}, {"file", "path", true, "Logo image file"}}, nil, nil},
 	{"orgs delete", "DELETE", "/orgs/:id", "Delete organization", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
+	{"orgs update", "PATCH", "/orgs/:id", "Update org (mfg_code, name)", []paramSchema{{"id", "uuid", true, "Org ID"}, {"mfg_code", "string", false, "Manufacturing code (max 8 chars)"}, {"name", "string", false, "New org name"}}, nil, nil},
+	{"orgs manufacturers list", "GET", "/orgs/:id/manufacturers", "List manufacturer relationships for org", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
+	{"orgs manufacturers add", "POST", "/orgs/:id/manufacturers", "Add manufacturer relationship", []paramSchema{{"id", "uuid", true, "Org ID"}, {"other_org_id", "uuid", true, "Other Org ID"}, {"role", "string", true, "Role of other org: manufacturer or brand"}, {"mfg_code", "string", true, "Manufacturing code"}}, nil, nil},
+	{"orgs manufacturers remove", "DELETE", "/orgs/:id/manufacturers/:other_id", "Remove manufacturer relationship", []paramSchema{{"id", "uuid", true, "Org ID"}, {"other_id", "uuid", true, "Other Org ID"}}, nil, nil},
 	{"roles list", "GET", "/roles", "List RBAC roles", nil, nil, []string{"roles get <id>"}},
 	{"roles get", "GET", "/roles/:id", "Get role detail", []paramSchema{{"id", "uuid", true, "Role ID"}}, nil, nil},
 	{"files list", "GET", "/revisions/:rid/files", "List revision files", []paramSchema{{"revision_id", "uuid", true, "Revision ID"}}, nil, []string{"files upload <revision_id> <category> <file>", "files download <id>"}},
@@ -1003,7 +1010,7 @@ func stripFlags(args []string) []string {
 			skip = true
 			continue
 		}
-		if a == "--json" || a == "--output-json" || a == "--dry-run" || a == "--trace" {
+		if a == "--json" || a == "--output-json" || a == "--dry-run" {
 			continue
 		}
 		if strings.HasPrefix(a, "--") {

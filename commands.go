@@ -437,7 +437,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "orgs":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, get, regen, logo, delete")
+			return fmt.Errorf("subcommand required: list, create, get, update, regen, logo, delete, manufacturers")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -446,12 +446,28 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdOrgCreate(c, args[1:])
 		case "get":
 			return cmdOrgGet(c, args[1:])
+		case "update":
+			return cmdOrgUpdate(c, args[1:])
 		case "regen":
 			return cmdOrgRegen(c, args[1:])
 		case "logo":
 			return cmdOrgLogoUpload(c, args[1:])
 		case "delete", "rm":
 			return cmdOrgDelete(c, args[1:])
+		case "manufacturers", "mfg":
+			if len(args) < 2 {
+				return fmt.Errorf("subcommand required: list, add, remove")
+			}
+			switch args[1] {
+			case "list", "ls":
+				return cmdOrgMfgList(c, args[2:])
+			case "add":
+				return cmdOrgMfgAdd(c, args[2:])
+			case "remove", "rm":
+				return cmdOrgMfgRemove(c, args[2:])
+			default:
+				return fmt.Errorf("unknown subcommand: orgs manufacturers %s", args[1])
+			}
 		default:
 			return fmt.Errorf("unknown subcommand: orgs %s", args[0])
 		}
@@ -2439,6 +2455,75 @@ func cmdOrgLogoUpload(c *client, args []string) error {
 		return err
 	}
 	fmt.Println("Logo uploaded.")
+	return nil
+}
+
+func cmdOrgUpdate(c *client, args []string) error {
+	id, err := needArg(args, 0, "org ID")
+	if err != nil {
+		return fmt.Errorf("usage: orgs update <org_id> [mfg_code=X] [name=X]")
+	}
+	body := map[string]any{}
+	for _, arg := range os.Args[1:] {
+		if k, v, ok := strings.Cut(arg, "="); ok {
+			switch k {
+			case "mfg_code":
+				body["mfg_code"] = v
+			case "name":
+				body["name"] = v
+			}
+		}
+	}
+	if len(body) == 0 {
+		return fmt.Errorf("nothing to update — use mfg_code=X or name=X")
+	}
+	data, err := c.raw.Patch(c.ctx(), "/orgs/"+id, body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdOrgMfgList(c *client, args []string) error {
+	id, err := needArg(args, 0, "org ID")
+	if err != nil {
+		return fmt.Errorf("usage: orgs manufacturers list <org_id>")
+	}
+	data, err := c.raw.Get(c.ctx(), "/orgs/"+id+"/manufacturers")
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdOrgMfgAdd(c *client, args []string) error {
+	if len(args) < 4 {
+		return fmt.Errorf("usage: orgs manufacturers add <org_id> <other_org_id> <role: manufacturer|brand> <mfg_code>")
+	}
+	body := map[string]string{
+		"other_org_id": args[1],
+		"role":         args[2],
+		"mfg_code":     args[3],
+	}
+	data, err := c.raw.Post(c.ctx(), "/orgs/"+args[0]+"/manufacturers", body)
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
+	return nil
+}
+
+func cmdOrgMfgRemove(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: orgs manufacturers remove <org_id> <other_org_id>")
+	}
+	data, err := c.raw.Delete(c.ctx(), "/orgs/"+args[0]+"/manufacturers/"+args[1])
+	if err != nil {
+		return err
+	}
+	c.printResult(data)
 	return nil
 }
 
