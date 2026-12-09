@@ -255,6 +255,10 @@ Commands:
   tasks get <id>               Check task status and result
   tasks wait <id>              Wait for task to complete (blocking)
 
+  traces <trace_id>            Get trace detail by trace ID
+  traces services              List services reporting traces
+  traces search [--service X]  Search recent traces
+
   reports render <dir>         Render WATS report locally from manifest + results
 
   schema [command]             Show API schema (agent self-discovery)
@@ -928,6 +932,9 @@ var commandRegistry = []cmdDef{
 	{"services calibrate", "POST", "/services/calibrate", "Calibrate via vision service provider", []paramSchema{{"provider_id", "uuid", true, "Vision provider ID"}, {"program_id", "uuid", true, "Program ID"}, {"file", "file", true, "Image file (PNG, JPG)"}}, []paramSchema{{"--station", "uuid", false, "Station ID"}}, nil},
 	{"tasks get", "GET", "/tasks/:id", "Get task status and result (for async task polling)", []paramSchema{{"id", "int", true, "Task ID"}}, nil, nil},
 	{"tasks wait", "GET", "/tasks/:id", "Wait for task to complete (polls until terminal state)", []paramSchema{{"id", "int", true, "Task ID"}}, nil, nil},
+	{"traces get", "GET", "/traces/:traceID", "Get trace detail by trace ID", []paramSchema{{"traceID", "string", true, "Trace ID (hex)"}}, nil, nil},
+	{"traces services", "GET", "/traces/services", "List services reporting traces to Jaeger", nil, nil, nil},
+	{"traces search", "GET", "/traces", "Search recent traces", nil, []paramSchema{{"--service", "string", false, "Service name filter"}, {"--limit", "int", false, "Max traces (default 20)"}, {"--lookback", "duration", false, "Time window (default 1h)"}, {"--operation", "string", false, "Operation name filter"}}, nil},
 }
 
 func cmdSchema(args []string) {

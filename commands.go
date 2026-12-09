@@ -603,6 +603,19 @@ func dispatch(c *client, cmd string, args []string) error {
 			return fmt.Errorf("unknown subcommand: tasks %s", args[0])
 		}
 
+	case "traces":
+		if len(args) == 0 {
+			return fmt.Errorf("usage: anandfactory traces <trace_id>\n       anandfactory traces services\n       anandfactory traces search [--service <name>] [--limit <n>] [--lookback <duration>]")
+		}
+		switch args[0] {
+		case "services":
+			return cmdTracesServices(c)
+		case "search":
+			return cmdTracesSearch(c, args[1:])
+		default:
+			return cmdTracesGet(c, args[0])
+		}
+
 	case "audit-logs", "audit":
 		return cmdAuditLogs(c, args)
 
@@ -5580,5 +5593,197 @@ func cmdDeviceGroups(c *client, args []string) error {
 	default:
 		return fmt.Errorf("unknown subcommand: devices groups %s", args[0])
 	}
+}
+
+// --- Traces ---
+
+func cmdTracesGet(c *client, traceID string) error {
+	data, err := c.get("/traces/" + traceID)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printJSON(data)
+		return nil
+	}
+	var result map[string]any
+	if json.Unmarshal(data, &result) != nil {
+		c.printJSON(data)
+		return nil
+	}
+	resourceSpans, ok := result["resourceSpans"].([]any)
+	if !ok || len(resourceSpans) == 0 {
+		fmt.Println("No spans found for trace", traceID)
+		return nil
+	}
+	fmt.Printf("Trace %s\n\n", traceID)
+	for _, rs := range resourceSpans {
+		rsMap, _ := rs.(map[string]any)
+		if rsMap == nil {
+			continue
+		}
+		svcName := extractServiceName(rsMap)
+		scopeSpans, _ := rsMap["scopeSpans"].([]any)
+		for _, ss := range scopeSpans {
+			ssMap, _ := ss.(map[string]any)
+			if ssMap == nil {
+				continue
+			}
+			spans, _ := ssMap["spans"].([]any)
+			for _, sp := range spans {
+				spMap, _ := sp.(map[string]any)
+				if spMap == nil {
+					continue
+				}
+				name := mapStr(spMap, "operationName")
+				if name == "" {
+					name = mapStr(spMap, "name")
+				}
+				dur := ""
+				if startStr := mapStr(spMap, "startTimeUnixNano"); startStr != "" {
+					if endStr := mapStr(spMap, "endTimeUnixNano"); endStr != "" {
+						s, _ := strconv.ParseInt(startStr, 10, 64)
+						e, _ := strconv.ParseInt(endStr, 10, 64)
+						if s > 0 && e > 0 {
+							dur = fmt.Sprintf("%.1fms", float64(e-s)/1e6)
+						}
+					}
+				}
+				statusCode := ""
+				if st, ok := spMap["status"].(map[string]any); ok {
+					if code := mapStr(st, "code"); code != "" && code != "0" && code != "STATUS_CODE_UNSET" {
+						statusCode = " [ERROR]"
+					}
+				}
+				if dur != "" {
+					fmt.Printf("  %-28s %-40s %8s%s\n", svcName, name, dur, statusCode)
+				} else {
+					fmt.Printf("  %-28s %-40s%s\n", svcName, name, statusCode)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func extractServiceName(rsMap map[string]any) string {
+	res, _ := rsMap["resource"].(map[string]any)
+	if res == nil {
+		return ""
+	}
+	attrs, _ := res["attributes"].([]any)
+	for _, a := range attrs {
+		aMap, _ := a.(map[string]any)
+		if aMap == nil {
+			continue
+		}
+		if mapStr(aMap, "key") == "service.name" {
+			if v, ok := aMap["value"].(map[string]any); ok {
+				return mapStr(v, "stringValue")
+			}
+		}
+	}
+	return ""
+}
+
+func cmdTracesServices(c *client) error {
+	data, err := c.get("/traces/services")
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printJSON(data)
+		return nil
+	}
+	var result map[string]any
+	if json.Unmarshal(data, &result) != nil {
+		c.printJSON(data)
+		return nil
+	}
+	services, _ := result["services"].([]any)
+	if len(services) == 0 {
+		fmt.Println("No services reporting traces.")
+		return nil
+	}
+	fmt.Println("Services reporting traces:")
+	for _, s := range services {
+		fmt.Printf("  %s\n", s)
+	}
+	return nil
+}
+
+func cmdTracesSearch(c *client, args []string) error {
+	service := flagVal(os.Args, "--service")
+	limit := flagVal(os.Args, "--limit")
+	lookback := flagVal(os.Args, "--lookback")
+	operation := flagVal(os.Args, "--operation")
+
+	path := "/traces?"
+	params := []string{}
+	if service != "" {
+		params = append(params, "service="+service)
+	}
+	if limit != "" {
+		params = append(params, "limit="+limit)
+	}
+	if lookback != "" {
+		params = append(params, "lookback="+lookback)
+	}
+	if operation != "" {
+		params = append(params, "operation="+operation)
+	}
+	path += strings.Join(params, "&")
+
+	data, err := c.get(path)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printJSON(data)
+		return nil
+	}
+	var result map[string]any
+	if json.Unmarshal(data, &result) != nil {
+		c.printJSON(data)
+		return nil
+	}
+	resourceSpans, ok := result["resourceSpans"].([]any)
+	if !ok || len(resourceSpans) == 0 {
+		fmt.Println("No traces found.")
+		return nil
+	}
+	fmt.Printf("Found %d trace resource span(s):\n\n", len(resourceSpans))
+	for i, rs := range resourceSpans {
+		if i >= 50 {
+			fmt.Printf("  ... and %d more\n", len(resourceSpans)-50)
+			break
+		}
+		rsMap, _ := rs.(map[string]any)
+		if rsMap == nil {
+			continue
+		}
+		svcName := extractServiceName(rsMap)
+		scopeSpans, _ := rsMap["scopeSpans"].([]any)
+		for _, ss := range scopeSpans {
+			ssMap, _ := ss.(map[string]any)
+			if ssMap == nil {
+				continue
+			}
+			spans, _ := ssMap["spans"].([]any)
+			for _, sp := range spans {
+				spMap, _ := sp.(map[string]any)
+				if spMap == nil {
+					continue
+				}
+				traceID := mapStr(spMap, "traceId")
+				name := mapStr(spMap, "operationName")
+				if name == "" {
+					name = mapStr(spMap, "name")
+				}
+				fmt.Printf("  %s  %-24s  %s\n", traceID, svcName, name)
+			}
+		}
+	}
+	return nil
 }
 
