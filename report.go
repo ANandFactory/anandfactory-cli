@@ -117,6 +117,7 @@ type runManifest struct {
 	ElapsedS       float64           `json:"elapsed_s"`
 	Gates          map[string]gate   `json:"gates"`
 	FirmwareHashes map[string]string `json:"firmware_hashes"`
+	Meta           map[string]string `json:"meta"`
 }
 
 type gate struct {
@@ -412,6 +413,11 @@ func rptBuildReport(manifest *runManifest, fct *fctResults) *afReport {
 	if len(manifest.FirmwareHashes) > 0 {
 		for name, hash := range manifest.FirmwareHashes {
 			report.MiscInfo["SHA-256 "+name] = hash
+		}
+	}
+	for k, v := range manifest.Meta {
+		if _, exists := report.MiscInfo[k]; !exists {
+			report.MiscInfo[k] = v
 		}
 	}
 

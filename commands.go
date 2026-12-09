@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -189,7 +190,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "stations", "st":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, get, update, delete, assign, unassign, build, download, build-config, upload-build, upload-run")
+			return fmt.Errorf("subcommand required: list, create, get, update, delete, assign, unassign, build, download, build-config, upload-build, upload-run, run-log")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -212,14 +213,24 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdStationDownload(c, args[1:])
 		case "build-config", "bc":
 			return cmdStationBuildConfig(c, args[1:])
+		case "dev-env":
+			return cmdStationDevEnv(c, args[1:])
 		case "upload-build":
 			return cmdStationUploadBuild(c, args[1:])
 		case "upload-run":
 			return cmdStationUploadRun(c, args[1:])
+		case "encrypt-upload":
+			return cmdStationEncryptUpload(c, args[1:])
+		case "encrypt":
+			return cmdStationEncrypt(c, args[1:])
+		case "upload-age":
+			return cmdStationUploadAge(c, args[1:])
 		case "provision":
 			return cmdStationProvision(c, args[1:])
 		case "runs":
 			return cmdStationRuns(c, args[1:])
+		case "run-log":
+			return cmdStationRunLog(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: stations %s", args[0])
 		}
@@ -1848,6 +1859,82 @@ func cmdStationBuildConfig(c *client, args []string) error {
 	return nil
 }
 
+func cmdStationDevEnv(c *client, args []string) error {
+	id, err := needArg(args, 0, "station ID")
+	if err != nil {
+		return fmt.Errorf("usage: stations dev-env <station_id> --program <id-or-name>")
+	}
+	program := flagVal(os.Args, "--program")
+	if program == "" {
+		return fmt.Errorf("--program <id-or-name> is required")
+	}
+	data, err := c.sdk.GetDevEnv(c.ctx(), id, program)
+	if err != nil {
+		return err
+	}
+	fmt.Print(string(data))
+	return nil
+}
+
+func cmdStationEncryptUpload(c *client, args []string) error {
+	runDir, err := needArg(args, 0, "run directory")
+	if err != nil {
+		return fmt.Errorf("usage: stations encrypt-upload <run_dir> --public-key <age_public_key>")
+	}
+	publicKey := flagVal(os.Args, "--public-key")
+	if publicKey == "" {
+		publicKey = os.Getenv("ANF_PUBLIC_KEY")
+	}
+	if publicKey == "" {
+		return fmt.Errorf("--public-key or ANF_PUBLIC_KEY env var required")
+	}
+	result, err := c.sdk.EncryptAndUpload(c.ctx(), runDir, publicKey)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
+	return nil
+}
+
+func cmdStationEncrypt(c *client, args []string) error {
+	runDir, err := needArg(args, 0, "run directory")
+	if err != nil {
+		return fmt.Errorf("usage: stations encrypt <run_dir> [output_path] --public-key <age_public_key>")
+	}
+	publicKey := flagVal(os.Args, "--public-key")
+	if publicKey == "" {
+		publicKey = os.Getenv("ANF_PUBLIC_KEY")
+	}
+	if publicKey == "" {
+		return fmt.Errorf("--public-key or ANF_PUBLIC_KEY env var required")
+	}
+	outPath := ""
+	if len(args) > 1 {
+		outPath = args[1]
+	}
+	if outPath == "" {
+		outPath = filepath.Base(runDir) + ".age"
+	}
+	if err := anandfactory.EncryptRunDir(runDir, publicKey, outPath); err != nil {
+		return err
+	}
+	fmt.Println(outPath)
+	return nil
+}
+
+func cmdStationUploadAge(c *client, args []string) error {
+	agePath, err := needArg(args, 0, ".age file path")
+	if err != nil {
+		return fmt.Errorf("usage: stations upload-age <file.age>")
+	}
+	result, err := c.sdk.UploadAgeFile(c.ctx(), agePath)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
+	return nil
+}
+
 // --- Runs ---
 
 func cmdRunList(c *client, args []string) error {
@@ -2933,11 +3020,11 @@ func cmdStationUploadBuild(c *client, args []string) error {
 func cmdStationUploadRun(c *client, args []string) error {
 	id, err := needArg(args, 0, "station ID")
 	if err != nil {
-		return fmt.Errorf("usage: stations upload-run <station_id> <manifest_path> [results_path] [report_path]")
+		return fmt.Errorf("usage: stations upload-run <station_id> <manifest_path> [results_path] [report_path] [log_path]")
 	}
 	manifestPath, err := needArg(args, 1, "manifest file path")
 	if err != nil {
-		return fmt.Errorf("usage: stations upload-run <station_id> <manifest_path> [results_path] [report_path]")
+		return fmt.Errorf("usage: stations upload-run <station_id> <manifest_path> [results_path] [report_path] [log_path]")
 	}
 	if c.dryRun {
 		data, _ := c.dryRunResult("POST", "/stations/"+id+"/runs", map[string]string{"manifest": manifestPath})
@@ -2945,13 +3032,16 @@ func cmdStationUploadRun(c *client, args []string) error {
 		return nil
 	}
 	var opts *anandfactory.UploadRunOptions
-	if len(args) > 2 || len(args) > 3 {
+	if len(args) > 2 {
 		opts = &anandfactory.UploadRunOptions{}
 		if len(args) > 2 {
 			opts.ResultsPath = args[2]
 		}
 		if len(args) > 3 {
 			opts.ReportPath = args[3]
+		}
+		if len(args) > 4 {
+			opts.LogPath = args[4]
 		}
 	}
 	run, err := c.sdk.UploadRun(c.ctx(), id, manifestPath, opts)
@@ -3021,6 +3111,23 @@ func cmdStationRuns(c *client, args []string) error {
 	c.printAnyResult(runs,
 		"anandfactory runs get <station_id> <run_id>",
 	)
+	return nil
+}
+
+func cmdStationRunLog(c *client, args []string) error {
+	id, err := needArg(args, 0, "station ID")
+	if err != nil {
+		return fmt.Errorf("usage: stations run-log <station_id> <run_id>")
+	}
+	runID, err := needArg(args, 1, "run ID")
+	if err != nil {
+		return fmt.Errorf("usage: stations run-log <station_id> <run_id>")
+	}
+	data, err := c.sdk.GetRunLog(c.ctx(), id, runID)
+	if err != nil {
+		return err
+	}
+	fmt.Print(string(data))
 	return nil
 }
 
