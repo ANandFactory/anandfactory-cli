@@ -474,7 +474,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "services", "ai":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, billing, budgets, sessions, bundles, media, vault")
+			return fmt.Errorf("subcommand required: invoke, providers, transcribe, calibrate, usage, billing, budgets, sessions, bundles, media, device-vault")
 		}
 		switch args[0] {
 		case "invoke":
@@ -587,8 +587,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			}
 		case "media":
 			return cmdSvcMedia(c, args[1:])
-		case "vault":
-			return cmdSvcVault(c, args[1:])
+		case "device-vault", "vault":
+			return cmdSvcDeviceVault(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: services %s", args[0])
 		}
@@ -5040,15 +5040,15 @@ func cmdSvcMedia(c *client, args []string) error {
 	}
 }
 
-// --- Vault (storage infra) commands ---
+// --- Device Vault (storage infra) commands ---
 
-func cmdSvcVault(c *client, args []string) error {
+func cmdSvcDeviceVault(c *client, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("subcommand required: devices, entries, segments, status, download, hooks, shares")
 	}
 	switch args[0] {
 	case "devices":
-		data, err := c.get("/services/vault/devices")
+		data, err := c.get("/services/device-vault/devices")
 		if err != nil {
 			return err
 		}
@@ -5073,9 +5073,9 @@ func cmdSvcVault(c *client, args []string) error {
 			}
 		}
 		if rootID == "" {
-			return fmt.Errorf("usage: services vault entries --root-id <root_id> [--after-lsn <lsn>] [--limit <n>] [--lanes <0,10>]")
+			return fmt.Errorf("usage: services device-vault entries --root-id <root_id> [--after-lsn <lsn>] [--limit <n>] [--lanes <0,10>]")
 		}
-		path := fmt.Sprintf("/services/vault/entries?root_id=%s", rootID)
+		path := fmt.Sprintf("/services/device-vault/entries?root_id=%s", rootID)
 		if afterLSN != "" {
 			path += "&after_lsn=" + afterLSN
 		}
@@ -5100,9 +5100,9 @@ func cmdSvcVault(c *client, args []string) error {
 			}
 		}
 		if rootID == "" {
-			return fmt.Errorf("usage: services vault segments --root-id <root_id>")
+			return fmt.Errorf("usage: services device-vault segments --root-id <root_id>")
 		}
-		data, err := c.get(fmt.Sprintf("/services/vault/segments?root_id=%s", rootID))
+		data, err := c.get(fmt.Sprintf("/services/device-vault/segments?root_id=%s", rootID))
 		if err != nil {
 			return err
 		}
@@ -5117,9 +5117,9 @@ func cmdSvcVault(c *client, args []string) error {
 			}
 		}
 		if rootID == "" {
-			return fmt.Errorf("usage: services vault status --root-id <root_id>")
+			return fmt.Errorf("usage: services device-vault status --root-id <root_id>")
 		}
-		data, err := c.get(fmt.Sprintf("/services/vault/status?root_id=%s", rootID))
+		data, err := c.get(fmt.Sprintf("/services/device-vault/status?root_id=%s", rootID))
 		if err != nil {
 			return err
 		}
@@ -5128,7 +5128,7 @@ func cmdSvcVault(c *client, args []string) error {
 
 	case "hooks":
 		if len(args) < 2 {
-			data, err := c.get("/services/vault/hooks")
+			data, err := c.get("/services/device-vault/hooks")
 			if err != nil {
 				return err
 			}
@@ -5137,7 +5137,7 @@ func cmdSvcVault(c *client, args []string) error {
 		}
 		switch args[1] {
 		case "list":
-			data, err := c.get("/services/vault/hooks")
+			data, err := c.get("/services/device-vault/hooks")
 			if err != nil {
 				return err
 			}
@@ -5145,9 +5145,9 @@ func cmdSvcVault(c *client, args []string) error {
 			return nil
 		case "get":
 			if len(args) < 3 {
-				return fmt.Errorf("usage: services vault hooks get <hook-name>")
+				return fmt.Errorf("usage: services device-vault hooks get <hook-name>")
 			}
-			data, err := c.get(fmt.Sprintf("/services/vault/hooks/%s", url.PathEscape(args[2])))
+			data, err := c.get(fmt.Sprintf("/services/device-vault/hooks/%s", url.PathEscape(args[2])))
 			if err != nil {
 				return err
 			}
@@ -5155,9 +5155,9 @@ func cmdSvcVault(c *client, args []string) error {
 			return nil
 		case "metrics":
 			if len(args) < 3 {
-				return fmt.Errorf("usage: services vault hooks metrics <hook-name>")
+				return fmt.Errorf("usage: services device-vault hooks metrics <hook-name>")
 			}
-			data, err := c.get(fmt.Sprintf("/services/vault/hooks/%s/metrics", url.PathEscape(args[2])))
+			data, err := c.get(fmt.Sprintf("/services/device-vault/hooks/%s/metrics", url.PathEscape(args[2])))
 			if err != nil {
 				return err
 			}
@@ -5165,21 +5165,21 @@ func cmdSvcVault(c *client, args []string) error {
 			return nil
 		case "delete":
 			if len(args) < 3 {
-				return fmt.Errorf("usage: services vault hooks delete <hook-name>")
+				return fmt.Errorf("usage: services device-vault hooks delete <hook-name>")
 			}
-			data, err := c.del(fmt.Sprintf("/services/vault/hooks/%s", url.PathEscape(args[2])))
+			data, err := c.del(fmt.Sprintf("/services/device-vault/hooks/%s", url.PathEscape(args[2])))
 			if err != nil {
 				return err
 			}
 			c.printResult(data)
 			return nil
 		default:
-			return fmt.Errorf("unknown subcommand: services vault hooks %s", args[1])
+			return fmt.Errorf("unknown subcommand: services device-vault hooks %s", args[1])
 		}
 
 	case "shares":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: services vault shares [list|create|revoke|metrics] --root-id <root_id>")
+			return fmt.Errorf("usage: services device-vault shares [list|create|revoke|metrics] --root-id <root_id>")
 		}
 		rootID := ""
 		for i := 2; i < len(args)-1; i += 2 {
@@ -5190,20 +5190,20 @@ func cmdSvcVault(c *client, args []string) error {
 		switch args[1] {
 		case "list":
 			if rootID == "" {
-				return fmt.Errorf("usage: services vault shares list --root-id <root_id>")
+				return fmt.Errorf("usage: services device-vault shares list --root-id <root_id>")
 			}
-			data, err := c.get(fmt.Sprintf("/services/vault/shares?root_id=%s", rootID))
+			data, err := c.get(fmt.Sprintf("/services/device-vault/shares?root_id=%s", rootID))
 			if err != nil {
 				return err
 			}
 			c.printResult(data)
 			return nil
 		default:
-			return fmt.Errorf("unknown subcommand: services vault shares %s", args[1])
+			return fmt.Errorf("unknown subcommand: services device-vault shares %s", args[1])
 		}
 
 	default:
-		return fmt.Errorf("unknown subcommand: services vault %s", args[0])
+		return fmt.Errorf("unknown subcommand: services device-vault %s", args[0])
 	}
 }
 
