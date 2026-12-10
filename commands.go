@@ -2461,21 +2461,19 @@ func cmdOrgLogoUpload(c *client, args []string) error {
 func cmdOrgUpdate(c *client, args []string) error {
 	id, err := needArg(args, 0, "org ID")
 	if err != nil {
-		return fmt.Errorf("usage: orgs update <org_id> [mfg_code=X] [name=X]")
+		return fmt.Errorf("usage: orgs update <org_id> [name=X]")
 	}
 	body := map[string]any{}
 	for _, arg := range os.Args[1:] {
 		if k, v, ok := strings.Cut(arg, "="); ok {
 			switch k {
-			case "mfg_code":
-				body["mfg_code"] = v
 			case "name":
 				body["name"] = v
 			}
 		}
 	}
 	if len(body) == 0 {
-		return fmt.Errorf("nothing to update — use mfg_code=X or name=X")
+		return fmt.Errorf("nothing to update — use name=X")
 	}
 	data, err := c.raw.Patch(c.ctx(), "/orgs/"+id, body)
 	if err != nil {

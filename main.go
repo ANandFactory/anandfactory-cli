@@ -209,7 +209,7 @@ Commands:
   orgs list                   List organizations
   orgs create <name>          Create an organization
   orgs get <id>               Get organization detail
-  orgs update <id> [mfg_code=X] [name=X]  Update org
+  orgs update <id> [name=X]               Update org
   orgs regen <id>             Regenerate org token
   orgs logo <id> <file>       Upload org logo
   orgs delete <id>            Delete an organization
@@ -866,7 +866,7 @@ var commandRegistry = []cmdDef{
 	{"orgs regen", "POST", "/orgs/:id/regen", "Regenerate org token", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
 	{"orgs logo", "POST", "/orgs/:id/logo", "Upload org logo", []paramSchema{{"id", "uuid", true, "Org ID"}, {"file", "path", true, "Logo image file"}}, nil, nil},
 	{"orgs delete", "DELETE", "/orgs/:id", "Delete organization", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
-	{"orgs update", "PATCH", "/orgs/:id", "Update org (mfg_code, name)", []paramSchema{{"id", "uuid", true, "Org ID"}, {"mfg_code", "string", false, "Manufacturing code (max 8 chars)"}, {"name", "string", false, "New org name"}}, nil, nil},
+	{"orgs update", "PATCH", "/orgs/:id", "Update org (name)", []paramSchema{{"id", "uuid", true, "Org ID"}, {"name", "string", false, "New org name"}}, nil, nil},
 	{"orgs manufacturers list", "GET", "/orgs/:id/manufacturers", "List manufacturer relationships for org", []paramSchema{{"id", "uuid", true, "Org ID"}}, nil, nil},
 	{"orgs manufacturers add", "POST", "/orgs/:id/manufacturers", "Add manufacturer relationship", []paramSchema{{"id", "uuid", true, "Org ID"}, {"other_org_id", "uuid", true, "Other Org ID"}, {"role", "string", true, "Role of other org: manufacturer or brand"}, {"mfg_code", "string", true, "Manufacturing code"}}, nil, nil},
 	{"orgs manufacturers remove", "DELETE", "/orgs/:id/manufacturers/:other_id", "Remove manufacturer relationship", []paramSchema{{"id", "uuid", true, "Org ID"}, {"other_id", "uuid", true, "Other Org ID"}}, nil, nil},
