@@ -953,7 +953,8 @@ func cmdRevisionUpdate(c *client, args []string) error {
 			params.Name = parts[1]
 			hasUpdate = true
 		case "stage":
-			params.Stage = parts[1]
+			v := parts[1]
+				params.Stage = &v
 			hasUpdate = true
 		default:
 			return fmt.Errorf("unknown field: %s (valid: name, stage)", parts[0])
