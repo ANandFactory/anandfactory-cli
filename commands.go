@@ -667,6 +667,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdCaseReply(c, args[1:])
 		case "status":
 			return cmdCaseStatus(c, args[1:])
+		case "import-email":
+			return cmdCaseImportEmail(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: cases %s", args[0])
 		}
@@ -6059,9 +6061,6 @@ func cmdCaseList(c *client, args []string) error {
 			}
 		}
 	}
-	if entityType == "" || entityID == "" {
-		return fmt.Errorf("usage: anandfactory cases list --entity-type <type> --entity-id <id> [--status open|investigating|resolved|closed]")
-	}
 	result, err := c.sdk.ListCases(c.ctx(), entityType, entityID, status, nil)
 	if err != nil {
 		return err
@@ -6091,8 +6090,8 @@ func cmdCaseCreate(c *client, args []string) error {
 			}
 		}
 	}
-	if entityType == "" || entityID == "" || body == "" {
-		return fmt.Errorf("usage: anandfactory cases create --entity-type <type> --entity-id <id> --body <text>")
+	if body == "" {
+		return fmt.Errorf("usage: anandfactory cases create --body <text> [--entity-type <type> --entity-id <id>]")
 	}
 	result, err := c.sdk.CreateCase(c.ctx(), anandfactory.CreateCaseParams{
 		EntityType: entityType,
@@ -6120,6 +6119,7 @@ func cmdCaseGet(c *client, args []string) error {
 
 func cmdCaseReply(c *client, args []string) error {
 	var caseID, body string
+	var files []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--case":
@@ -6132,12 +6132,23 @@ func cmdCaseReply(c *client, args []string) error {
 				body = args[i+1]
 				i++
 			}
+		case "--file":
+			if i+1 < len(args) {
+				files = append(files, args[i+1])
+				i++
+			}
 		}
 	}
 	if caseID == "" || body == "" {
-		return fmt.Errorf("usage: anandfactory cases reply --case <case-id> --body <text>")
+		return fmt.Errorf("usage: anandfactory cases reply --case <case-id> --body <text> [--file path ...]")
 	}
-	result, err := c.sdk.ReplyCaseComment(c.ctx(), caseID, body)
+	var result *anandfactory.Comment
+	var err error
+	if len(files) > 0 {
+		result, err = c.sdk.ReplyCaseWithFiles(c.ctx(), caseID, body, files)
+	} else {
+		result, err = c.sdk.ReplyCaseComment(c.ctx(), caseID, body)
+	}
 	if err != nil {
 		return err
 	}
@@ -6150,6 +6161,33 @@ func cmdCaseStatus(c *client, args []string) error {
 		return fmt.Errorf("usage: anandfactory cases status <case-id> <open|investigating|resolved|closed>")
 	}
 	return c.sdk.UpdateCaseStatus(c.ctx(), args[0], args[1])
+}
+
+func cmdCaseImportEmail(c *client, args []string) error {
+	var threadFile string
+	var files []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--file":
+			if i+1 < len(args) {
+				files = append(files, args[i+1])
+				i++
+			}
+		default:
+			if threadFile == "" {
+				threadFile = args[i]
+			}
+		}
+	}
+	if threadFile == "" {
+		return fmt.Errorf("usage: anandfactory cases import-email <thread.json> [--file f1.png --file f2.png]")
+	}
+	result, err := c.sdk.ImportEmailCase(c.ctx(), threadFile, files)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
+	return nil
 }
 
 // --- Device Events ---
