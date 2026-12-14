@@ -183,6 +183,8 @@ var rptGroupMap = map[string]string{
 	"rfsw": "BLE Radio", "wifi": "WiFi Radio",
 	"led": "Peripherals", "motor": "Peripherals", "button": "Peripherals",
 	"ota": "OTA Firmware Update", "boot": "Boot & UART",
+	"golden": "Firmware Flash", "uicr": "Firmware Flash",
+	"setup": "Setup", "shipping": "Verify",
 }
 
 var rptTestIDGroupMap = map[string]string{
@@ -194,7 +196,12 @@ var rptTestIDGroupMap = map[string]string{
 	"flash_target":         "Firmware Flash",
 	"flash_app_core":       "Firmware Flash",
 	"flash_net_core":       "Firmware Flash",
+	"golden_manifest":      "Firmware Flash",
 	"uicr_preserved":       "Firmware Flash",
+	"uicr_write":           "Firmware Flash",
+	"uicr_board_rev":       "Firmware Flash",
+	"setup_preflight":      "Setup",
+	"shipping_gate":        "Verify",
 	"ble_audio_stream":     "Audio Pipeline",
 	"ble_time_sync":        "Time Sync",
 	"ble_battery":          "Battery",
