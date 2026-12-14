@@ -37,7 +37,7 @@ func (c *client) printAnyResult(v any, breadcrumbs ...string) {
 }
 
 func dispatch(c *client, cmd string, args []string) error {
-	if cmd != "services" && cmd != "tasks" && cmd != "comments" {
+	if cmd != "services" && cmd != "tasks" && cmd != "comments" && cmd != "cases" {
 		args = stripFlags(args)
 	}
 
@@ -650,6 +650,25 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdCommentDelete(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: comments %s", args[0])
+		}
+
+	case "cases":
+		if len(args) == 0 {
+			return fmt.Errorf("subcommand required: list, create, reply, status, get")
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdCaseList(c, args[1:])
+		case "create", "open":
+			return cmdCaseCreate(c, args[1:])
+		case "get", "show":
+			return cmdCaseGet(c, args[1:])
+		case "reply":
+			return cmdCaseReply(c, args[1:])
+		case "status":
+			return cmdCaseStatus(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: cases %s", args[0])
 		}
 
 	case "events":
@@ -6015,6 +6034,122 @@ func cmdCommentDelete(c *client, args []string) error {
 		return fmt.Errorf("usage: anandfactory comments delete <comment-id>")
 	}
 	return c.sdk.DeleteComment(c.ctx(), args[0])
+}
+
+// --- Cases ---
+
+func cmdCaseList(c *client, args []string) error {
+	var entityType, entityID, status string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--entity-type":
+			if i+1 < len(args) {
+				entityType = args[i+1]
+				i++
+			}
+		case "--entity-id":
+			if i+1 < len(args) {
+				entityID = args[i+1]
+				i++
+			}
+		case "--status":
+			if i+1 < len(args) {
+				status = args[i+1]
+				i++
+			}
+		}
+	}
+	if entityType == "" || entityID == "" {
+		return fmt.Errorf("usage: anandfactory cases list --entity-type <type> --entity-id <id> [--status open|investigating|resolved|closed]")
+	}
+	result, err := c.sdk.ListCases(c.ctx(), entityType, entityID, status, nil)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
+	return nil
+}
+
+func cmdCaseCreate(c *client, args []string) error {
+	var entityType, entityID, body string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--entity-type":
+			if i+1 < len(args) {
+				entityType = args[i+1]
+				i++
+			}
+		case "--entity-id":
+			if i+1 < len(args) {
+				entityID = args[i+1]
+				i++
+			}
+		case "--body":
+			if i+1 < len(args) {
+				body = args[i+1]
+				i++
+			}
+		}
+	}
+	if entityType == "" || entityID == "" || body == "" {
+		return fmt.Errorf("usage: anandfactory cases create --entity-type <type> --entity-id <id> --body <text>")
+	}
+	result, err := c.sdk.CreateCase(c.ctx(), anandfactory.CreateCaseParams{
+		EntityType: entityType,
+		EntityID:   entityID,
+		Body:       body,
+	})
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
+	return nil
+}
+
+func cmdCaseGet(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: anandfactory cases get <case-id>")
+	}
+	result, err := c.sdk.GetCase(c.ctx(), args[0], nil)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
+	return nil
+}
+
+func cmdCaseReply(c *client, args []string) error {
+	var caseID, body string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--case":
+			if i+1 < len(args) {
+				caseID = args[i+1]
+				i++
+			}
+		case "--body":
+			if i+1 < len(args) {
+				body = args[i+1]
+				i++
+			}
+		}
+	}
+	if caseID == "" || body == "" {
+		return fmt.Errorf("usage: anandfactory cases reply --case <case-id> --body <text>")
+	}
+	result, err := c.sdk.ReplyCaseComment(c.ctx(), caseID, body)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
+	return nil
+}
+
+func cmdCaseStatus(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: anandfactory cases status <case-id> <open|investigating|resolved|closed>")
+	}
+	return c.sdk.UpdateCaseStatus(c.ctx(), args[0], args[1])
 }
 
 // --- Device Events ---
