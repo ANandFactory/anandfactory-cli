@@ -511,6 +511,9 @@ func rptBuildSteps(fct *fctResults, baseTime time.Time) []afStep {
 	for _, test := range fct.Results {
 		testIDLower := strings.ToLower(test.TestID)
 		gName := test.Group
+		if strings.Contains(gName, ">") {
+			gName = strings.TrimSpace(strings.Split(gName, ">")[0])
+		}
 		if gName == "" {
 			gName = rptTestIDGroupMap[testIDLower]
 		}
