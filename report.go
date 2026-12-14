@@ -185,6 +185,13 @@ var rptGroupMap = map[string]string{
 	"ota": "OTA Firmware Update", "boot": "Boot & UART",
 	"golden": "Firmware Flash", "uicr": "Firmware Flash",
 	"setup": "Setup", "shipping": "Verify",
+	"disable_approtect": "Debug Access",
+	"read_chip":         "Device Identity",
+	"read_ficr":         "Device Identity",
+	"provision_api":     "Device Identity",
+	"write_serial":      "UICR Write",
+	"verify_serial":     "UICR Write",
+	"write_board":       "UICR Write",
 }
 
 var rptTestIDGroupMap = map[string]string{
@@ -202,6 +209,14 @@ var rptTestIDGroupMap = map[string]string{
 	"uicr_board_rev":       "Firmware Flash",
 	"setup_preflight":      "Setup",
 	"shipping_gate":        "Verify",
+	"recover":              "Debug Access",
+	"disable_approtect":    "Debug Access",
+	"read_chip_uid":        "Device Identity",
+	"read_ficr_info":       "Device Identity",
+	"provision_api":        "Device Identity",
+	"write_serial":         "UICR Write",
+	"verify_serial":        "UICR Write",
+	"write_board_rev":      "UICR Write",
 	"ble_audio_stream":     "Audio Pipeline",
 	"ble_time_sync":        "Time Sync",
 	"ble_battery":          "Battery",
@@ -419,10 +434,10 @@ func rptBuildReport(manifest *runManifest, fct *fctResults) *afReport {
 			},
 		},
 		MiscInfo: map[string]string{
-			"Board":       manifest.Board,
-			"Firmware":    fw,
-			"Run ID":      manifest.RunID,
-			"FCT Verdict": verdictStr,
+			"Board":    manifest.Board,
+			"Firmware": fw,
+			"Run ID":   manifest.RunID,
+			strings.ToUpper(phaseName) + " Verdict": verdictStr,
 		},
 		SequenceFile: afSequenceFile{
 			Path:    "anandfactory",
@@ -484,7 +499,8 @@ func rptBuildSteps(fct *fctResults, baseTime time.Time) []afStep {
 	groupOrder := fct.GroupOrder
 	if len(groupOrder) == 0 {
 		groupOrder = []string{
-			"Setup", "Firmware Flash", "Boot & UART", "SPI NOR Flash", "SD Card", "IMU Sensor", "Microphone",
+			"Setup", "Debug Access", "Device Identity", "UICR Write",
+			"Firmware Flash", "Boot & UART", "SPI NOR Flash", "SD Card", "IMU Sensor", "Microphone",
 			"Battery", "BLE Radio", "Audio Pipeline", "Time Sync",
 			"WiFi Radio", "Peripherals", "OTA Firmware Update", "Verify", "Teardown", "Other",
 		}
