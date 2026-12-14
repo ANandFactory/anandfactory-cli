@@ -128,11 +128,17 @@ type gate struct {
 	Verdict string `json:"verdict"`
 }
 
+type phaseOrderEntry struct {
+	Name   string   `json:"name"`
+	Groups []string `json:"groups"`
+}
+
 type fctResults struct {
-	Timestamp  string       `json:"timestamp"`
-	Results    []testResult `json:"results"`
-	Summary    fctSummary   `json:"summary"`
-	GroupOrder []string     `json:"group_order,omitempty"`
+	Timestamp  string            `json:"timestamp"`
+	Results    []testResult      `json:"results"`
+	Summary    fctSummary        `json:"summary"`
+	GroupOrder []string          `json:"group_order,omitempty"`
+	PhaseOrder []phaseOrderEntry `json:"phase_order,omitempty"`
 }
 
 type testResult struct {
@@ -145,6 +151,7 @@ type testResult struct {
 	Comparator  string            `json:"comparator,omitempty"`
 	DurationMs  int               `json:"duration_ms"`
 	Detail      string            `json:"detail"`
+	Phase       string            `json:"phase,omitempty"`
 	Group       string            `json:"group"`
 	Transcript  *transcriptResult `json:"transcript,omitempty"`
 	Attachments []attachment       `json:"attachments,omitempty"`
@@ -498,8 +505,14 @@ func rptBuildSteps(fct *fctResults, baseTime time.Time) []afStep {
 		children []afStep
 		order    int
 	}
-	groupOrder := fct.GroupOrder
-	if len(groupOrder) == 0 {
+	var groupOrder []string
+	if len(fct.PhaseOrder) > 0 {
+		for _, p := range fct.PhaseOrder {
+			groupOrder = append(groupOrder, p.Name)
+		}
+	} else if len(fct.GroupOrder) > 0 {
+		groupOrder = fct.GroupOrder
+	} else {
 		groupOrder = []string{
 			"Setup", "Debug Access", "Device Identity", "UICR Write",
 			"Firmware Flash", "Boot & UART", "SPI NOR Flash", "SD Card", "IMU Sensor", "Microphone",
@@ -512,9 +525,12 @@ func rptBuildSteps(fct *fctResults, baseTime time.Time) []afStep {
 
 	for _, test := range fct.Results {
 		testIDLower := strings.ToLower(test.TestID)
-		gName := test.Group
-		if strings.Contains(gName, ">") {
-			gName = strings.TrimSpace(strings.Split(gName, ">")[0])
+		gName := test.Phase
+		if gName == "" {
+			gName = test.Group
+			if strings.Contains(gName, ">") {
+				gName = strings.TrimSpace(strings.Split(gName, ">")[0])
+			}
 		}
 		if gName == "" {
 			gName = rptTestIDGroupMap[testIDLower]
