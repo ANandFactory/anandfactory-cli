@@ -37,7 +37,7 @@ func (c *client) printAnyResult(v any, breadcrumbs ...string) {
 }
 
 func dispatch(c *client, cmd string, args []string) error {
-	if cmd != "services" && cmd != "tasks" {
+	if cmd != "services" && cmd != "tasks" && cmd != "comments" {
 		args = stripFlags(args)
 	}
 
@@ -68,6 +68,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdProductDelete(c, args[1:])
 		case "logo":
 			return cmdProductLogoUpload(c, args[1:])
+		case "client-tokens":
+			return cmdClientTokens(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: products %s", args[0])
 		}
@@ -635,6 +637,27 @@ func dispatch(c *client, cmd string, args []string) error {
 	case "audit-logs", "audit":
 		return cmdAuditLogs(c, args)
 
+	case "comments":
+		if len(args) == 0 {
+			return fmt.Errorf("subcommand required: list, create, delete")
+		}
+		switch args[0] {
+		case "list", "ls":
+			return cmdCommentList(c, args[1:])
+		case "create":
+			return cmdCommentCreate(c, args[1:])
+		case "delete", "rm":
+			return cmdCommentDelete(c, args[1:])
+		default:
+			return fmt.Errorf("unknown subcommand: comments %s", args[0])
+		}
+
+	case "events":
+		if len(args) == 0 {
+			return fmt.Errorf("usage: anandfactory events <device-id>")
+		}
+		return cmdDeviceEvents(c, args)
+
 	default:
 		return fmt.Errorf("unknown command: %s (run 'omi-fct-cli help')", cmd)
 	}
@@ -809,6 +832,51 @@ func cmdProductLogoUpload(c *client, args []string) error {
 	}
 	fmt.Println("Logo uploaded.")
 	return nil
+}
+
+// --- Client Tokens ---
+
+func cmdClientTokens(c *client, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: products client-tokens <list|create|revoke> <product_id> [label]")
+	}
+	switch args[0] {
+	case "list", "ls":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: products client-tokens list <product_id>")
+		}
+		tokens, err := c.sdk.ListClientTokens(c.ctx(), args[1])
+		if err != nil {
+			return err
+		}
+		c.printAnyResult(tokens)
+		return nil
+	case "create":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: products client-tokens create <product_id> [label]")
+		}
+		label := "default"
+		if len(args) >= 3 {
+			label = args[2]
+		}
+		ct, err := c.sdk.CreateClientToken(c.ctx(), args[1], label)
+		if err != nil {
+			return err
+		}
+		c.printAnyResult(ct)
+		return nil
+	case "revoke":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: products client-tokens revoke <token_id>")
+		}
+		if err := c.sdk.RevokeClientToken(c.ctx(), args[1]); err != nil {
+			return err
+		}
+		fmt.Println("Client token revoked.")
+		return nil
+	default:
+		return fmt.Errorf("unknown: products client-tokens %s (use list, create, revoke)", args[0])
+	}
 }
 
 // --- Access ---
@@ -5868,6 +5936,96 @@ func cmdTracesSearch(c *client, args []string) error {
 			}
 		}
 	}
+	return nil
+}
+
+// --- Comments ---
+
+func cmdCommentList(c *client, args []string) error {
+	var entityType, entityID string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--entity-type":
+			if i+1 < len(args) {
+				entityType = args[i+1]
+				i++
+			}
+		case "--entity-id":
+			if i+1 < len(args) {
+				entityID = args[i+1]
+				i++
+			}
+		}
+	}
+	if entityType == "" || entityID == "" {
+		return fmt.Errorf("usage: anandfactory comments list --entity-type <type> --entity-id <id>")
+	}
+	result, err := c.sdk.ListComments(c.ctx(), entityType, entityID, nil)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
+	return nil
+}
+
+func cmdCommentCreate(c *client, args []string) error {
+	var entityType, entityID, body, parentID string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--entity-type":
+			if i+1 < len(args) {
+				entityType = args[i+1]
+				i++
+			}
+		case "--entity-id":
+			if i+1 < len(args) {
+				entityID = args[i+1]
+				i++
+			}
+		case "--body":
+			if i+1 < len(args) {
+				body = args[i+1]
+				i++
+			}
+		case "--parent":
+			if i+1 < len(args) {
+				parentID = args[i+1]
+				i++
+			}
+		}
+	}
+	if entityType == "" || entityID == "" || body == "" {
+		return fmt.Errorf("usage: anandfactory comments create --entity-type <type> --entity-id <id> --body <text>")
+	}
+	comment, err := c.sdk.CreateComment(c.ctx(), anandfactory.CreateCommentParams{
+		EntityType: entityType,
+		EntityID:   entityID,
+		Body:       body,
+		ParentID:   parentID,
+	})
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(comment)
+	return nil
+}
+
+func cmdCommentDelete(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: anandfactory comments delete <comment-id>")
+	}
+	return c.sdk.DeleteComment(c.ctx(), args[0])
+}
+
+// --- Device Events ---
+
+func cmdDeviceEvents(c *client, args []string) error {
+	deviceID := args[0]
+	result, err := c.sdk.ListDeviceEvents(c.ctx(), deviceID, nil)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
 	return nil
 }
 
