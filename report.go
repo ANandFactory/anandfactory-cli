@@ -393,13 +393,15 @@ func rptBuildReport(manifest *runManifest, fct *fctResults) *afReport {
 	}
 
 	stageOps := map[string]string{
-		"acoustic":     "ACOUSTIC (code:1000)",
-		"fct":          "FCT (code:1000)",
-		"provision":    "PROVISION (code:2000)",
-		"rf":           "RF (code:3000)",
-		"slt":          "SLT (code:4000)",
-		"system":       "SYSTEM (code:5000)",
-		"flash-golden": "FLASH-GOLDEN (code:6000)",
+		"acoustic":      "ACOUSTIC (code:1000)",
+		"fct":           "FCT (code:1000)",
+		"provision":     "PROVISION (code:2000)",
+		"rf":            "RF (code:3000)",
+		"slt":           "SLT (code:4000)",
+		"system":        "SYSTEM (code:5000)",
+		"flash-golden":  "FLASH-GOLDEN (code:6000)",
+		"flash golden":  "FLASH-GOLDEN (code:6000)",
+		"flash_golden":  "FLASH-GOLDEN (code:6000)",
 	}
 	testOp := stageOps[strings.ToLower(phaseName)]
 	if testOp == "" {
