@@ -177,6 +177,7 @@ type fctSummary struct {
 }
 
 var rptGroupMap = map[string]string{
+	"flash_golden": "Firmware Flash",
 	"flash": "SPI NOR Flash", "sd": "SD Card", "imu": "IMU Sensor",
 	"mic": "Microphone", "battery": "Battery", "ble": "BLE Radio",
 	"rfsw": "BLE Radio", "wifi": "WiFi Radio",
@@ -185,14 +186,18 @@ var rptGroupMap = map[string]string{
 }
 
 var rptTestIDGroupMap = map[string]string{
-	"flash_golden_base": "Firmware Flash",
-	"flash_target":      "Firmware Flash",
-	"flash_app_core":    "Firmware Flash",
-	"flash_net_core":    "Firmware Flash",
-	"uicr_preserved":    "Firmware Flash",
-	"ble_audio_stream":  "Audio Pipeline",
-	"ble_time_sync":     "Time Sync",
-	"ble_battery":       "Battery",
+	"flash_golden_base":    "Firmware Flash",
+	"flash_golden_setup":   "Firmware Flash",
+	"flash_golden_verify":  "Firmware Flash",
+	"flash_golden_program": "Firmware Flash",
+	"flash_golden_check":   "Firmware Flash",
+	"flash_target":         "Firmware Flash",
+	"flash_app_core":       "Firmware Flash",
+	"flash_net_core":       "Firmware Flash",
+	"uicr_preserved":       "Firmware Flash",
+	"ble_audio_stream":     "Audio Pipeline",
+	"ble_time_sync":        "Time Sync",
+	"ble_battery":          "Battery",
 }
 
 func cmdReportsRender(args []string) {
@@ -365,7 +370,19 @@ func rptBuildReport(manifest *runManifest, fct *fctResults) *afReport {
 		serialNumber = manifest.DeviceID
 	}
 
-	testOp := strings.ToUpper(phaseName) + " (code:1000)"
+	stageOps := map[string]string{
+		"acoustic":     "ACOUSTIC (code:1000)",
+		"fct":          "FCT (code:1000)",
+		"provision":    "PROVISION (code:2000)",
+		"rf":           "RF (code:3000)",
+		"slt":          "SLT (code:4000)",
+		"system":       "SYSTEM (code:5000)",
+		"flash-golden": "FLASH-GOLDEN (code:6000)",
+	}
+	testOp := stageOps[strings.ToLower(phaseName)]
+	if testOp == "" {
+		testOp = strings.ToUpper(phaseName) + " (code:1000)"
+	}
 
 	report := &afReport{
 		Header: afHeader{
@@ -474,8 +491,13 @@ func rptBuildSteps(fct *fctResults, baseTime time.Time) []afStep {
 			gName = rptTestIDGroupMap[test.TestID]
 		}
 		if gName == "" {
-			prefix := strings.Split(test.TestID, "_")[0]
-			gName = rptGroupMap[prefix]
+			parts := strings.Split(test.TestID, "_")
+			if len(parts) >= 2 {
+				gName = rptGroupMap[parts[0]+"_"+parts[1]]
+			}
+			if gName == "" {
+				gName = rptGroupMap[parts[0]]
+			}
 		}
 		if gName == "" {
 			gName = "Other"
@@ -517,10 +539,10 @@ func rptBuildSteps(fct *fctResults, baseTime time.Time) []afStep {
 			meas := afMeasurement{Value: measured, Units: units, Status: status}
 			low := rptFormatMeasured(test.LowerLimit)
 			high := rptFormatMeasured(test.UpperLimit)
-			if low != "" && low != "0" && low != "<nil>" {
+			if low != "" && low != "<nil>" {
 				meas.LowLimit = low
 			}
-			if high != "" && high != "0" && high != "<nil>" {
+			if high != "" && high != "<nil>" {
 				meas.HighLimit = high
 			}
 			if test.Comparator != "" {
