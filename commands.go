@@ -37,7 +37,7 @@ func (c *client) printAnyResult(v any, breadcrumbs ...string) {
 }
 
 func dispatch(c *client, cmd string, args []string) error {
-	if cmd != "services" && cmd != "tasks" && cmd != "comments" && cmd != "cases" {
+	if cmd != "services" && cmd != "tasks" && cmd != "comments" && cmd != "cases" && cmd != "patches" {
 		args = stripFlags(args)
 	}
 
@@ -654,7 +654,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "cases":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, reply, status, get")
+			return fmt.Errorf("subcommand required: list, create, reply, status, get, edit")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -667,6 +667,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdCaseReply(c, args[1:])
 		case "status":
 			return cmdCaseStatus(c, args[1:])
+		case "edit", "update":
+			return cmdCaseEdit(c, args[1:])
 		case "import-email":
 			return cmdCaseImportEmail(c, args[1:])
 		default:
@@ -2870,14 +2872,9 @@ func cmdRevPatchUpload(c *client, args []string) error {
 	patchID := args[0]
 	filePath := args[1]
 	replacesStr := flagVal(os.Args, "--replaces")
-	var replacesID *uint
+	var replacesID *string
 	if replacesStr != "" {
-		v, err := strconv.ParseUint(replacesStr, 10, 64)
-		if err != nil {
-			return fmt.Errorf("invalid --replaces value: %v", err)
-		}
-		u := uint(v)
-		replacesID = &u
+		replacesID = &replacesStr
 	}
 	if c.dryRun {
 		data, _ := c.dryRunResult("POST", "/patches/"+patchID+"/files", map[string]string{"file": filePath})
@@ -2894,16 +2891,35 @@ func cmdRevPatchUpload(c *client, args []string) error {
 
 func cmdRevPatchComment(c *client, args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: patches comment <patch_id> <message>")
+		return fmt.Errorf("usage: patches comment <patch_id> [--attach <file> ...] <message>")
 	}
 	patchID := args[0]
-	message := strings.Join(args[1:], " ")
+	var files []string
+	var msgParts []string
+	for i := 1; i < len(args); i++ {
+		if args[i] == "--attach" && i+1 < len(args) {
+			files = append(files, args[i+1])
+			i++
+		} else {
+			msgParts = append(msgParts, args[i])
+		}
+	}
+	message := strings.Join(msgParts, " ")
+	if message == "" {
+		return fmt.Errorf("message body required")
+	}
 	if c.dryRun {
 		data, _ := c.dryRunResult("POST", "/patches/"+patchID+"/comments", map[string]string{"body": message})
 		c.printResult(data)
 		return nil
 	}
-	comment, err := c.sdk.CreatePatchComment(c.ctx(), patchID, message)
+	var comment *anandfactory.Comment
+	var err error
+	if len(files) > 0 {
+		comment, err = c.sdk.CreatePatchCommentWithFiles(c.ctx(), patchID, message, files)
+	} else {
+		comment, err = c.sdk.CreatePatchComment(c.ctx(), patchID, message)
+	}
 	if err != nil {
 		return err
 	}
@@ -6070,7 +6086,8 @@ func cmdCaseList(c *client, args []string) error {
 }
 
 func cmdCaseCreate(c *client, args []string) error {
-	var entityType, entityID, body string
+	var entityType, entityID, body, title string
+	var files []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--entity-type":
@@ -6088,16 +6105,34 @@ func cmdCaseCreate(c *client, args []string) error {
 				body = args[i+1]
 				i++
 			}
+		case "--title":
+			if i+1 < len(args) {
+				title = args[i+1]
+				i++
+			}
+		case "--file":
+			if i+1 < len(args) {
+				files = append(files, args[i+1])
+				i++
+			}
 		}
 	}
 	if body == "" {
-		return fmt.Errorf("usage: anandfactory cases create --body <text> [--entity-type <type> --entity-id <id>]")
+		return fmt.Errorf("usage: anandfactory cases create --body <text> [--title <title>] [--entity-type <type> --entity-id <id>] [--file path ...]")
 	}
-	result, err := c.sdk.CreateCase(c.ctx(), anandfactory.CreateCaseParams{
+	params := anandfactory.CreateCaseParams{
 		EntityType: entityType,
 		EntityID:   entityID,
+		Title:      title,
 		Body:       body,
-	})
+	}
+	var result *anandfactory.CreateCaseResult
+	var err error
+	if len(files) > 0 {
+		result, err = c.sdk.CreateCaseWithFiles(c.ctx(), params, files)
+	} else {
+		result, err = c.sdk.CreateCase(c.ctx(), params)
+	}
 	if err != nil {
 		return err
 	}
@@ -6149,6 +6184,44 @@ func cmdCaseReply(c *client, args []string) error {
 	} else {
 		result, err = c.sdk.ReplyCaseComment(c.ctx(), caseID, body)
 	}
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(result)
+	return nil
+}
+
+func cmdCaseEdit(c *client, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: anandfactory cases edit <case-id> [--title <title>] [--body <body>] [--entity-type <type>] [--entity-id <id>]")
+	}
+	caseID := args[0]
+	var params anandfactory.UpdateCaseParams
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--title":
+			if i+1 < len(args) {
+				params.Title = args[i+1]
+				i++
+			}
+		case "--body":
+			if i+1 < len(args) {
+				params.Body = args[i+1]
+				i++
+			}
+		case "--entity-type":
+			if i+1 < len(args) {
+				params.EntityType = args[i+1]
+				i++
+			}
+		case "--entity-id":
+			if i+1 < len(args) {
+				params.EntityID = args[i+1]
+				i++
+			}
+		}
+	}
+	result, err := c.sdk.UpdateCase(c.ctx(), caseID, params)
 	if err != nil {
 		return err
 	}
