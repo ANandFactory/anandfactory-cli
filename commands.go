@@ -3032,17 +3032,17 @@ func cmdRevPatchComment(c *client, args []string) error {
 		c.printResult(data)
 		return nil
 	}
-	var comment *anandfactory.Comment
+	var result *anandfactory.CommentResult
 	var err error
 	if len(files) > 0 {
-		comment, err = c.sdk.CreatePatchCommentWithFiles(c.ctx(), patchID, message, files)
+		result, err = c.sdk.CreatePatchCommentWithFiles(c.ctx(), patchID, message, files)
 	} else {
-		comment, err = c.sdk.CreatePatchComment(c.ctx(), patchID, message)
+		result, err = c.sdk.CreatePatchComment(c.ctx(), patchID, message)
 	}
 	if err != nil {
 		return err
 	}
-	c.printAnyResult(comment)
+	c.printAnyResult(result)
 	return nil
 }
 
@@ -6181,6 +6181,7 @@ func cmdCommentList(c *client, args []string) error {
 
 func cmdCommentCreate(c *client, args []string) error {
 	var entityType, entityID, body, parentID string
+	var files []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--entity-type":
@@ -6203,21 +6204,35 @@ func cmdCommentCreate(c *client, args []string) error {
 				parentID = args[i+1]
 				i++
 			}
+		case "--file":
+			if i+1 < len(args) {
+				files = append(files, args[i+1])
+				i++
+			}
 		}
 	}
 	if entityType == "" || entityID == "" || body == "" {
-		return fmt.Errorf("usage: anandfactory comments create --entity-type <type> --entity-id <id> --body <text>")
+		return fmt.Errorf("usage: anandfactory comments create --entity-type <type> --entity-id <id> --body <text> [--file <path>]...")
 	}
-	comment, err := c.sdk.CreateComment(c.ctx(), anandfactory.CreateCommentParams{
+	params := anandfactory.CreateCommentParams{
 		EntityType: entityType,
 		EntityID:   entityID,
 		Body:       body,
 		ParentID:   parentID,
-	})
-	if err != nil {
-		return err
 	}
-	c.printAnyResult(comment)
+	if len(files) > 0 {
+		result, err := c.sdk.CreateCommentWithFiles(c.ctx(), params, files)
+		if err != nil {
+			return err
+		}
+		c.printAnyResult(result)
+	} else {
+		comment, err := c.sdk.CreateComment(c.ctx(), params)
+		if err != nil {
+			return err
+		}
+		c.printAnyResult(comment)
+	}
 	return nil
 }
 
@@ -6300,7 +6315,7 @@ func cmdCaseCreate(c *client, args []string) error {
 		Title:      title,
 		Body:       body,
 	}
-	var result *anandfactory.CreateCaseResult
+	var result *anandfactory.CommentResult
 	var err error
 	if len(files) > 0 {
 		result, err = c.sdk.CreateCaseWithFiles(c.ctx(), params, files)
@@ -6351,7 +6366,7 @@ func cmdCaseReply(c *client, args []string) error {
 	if caseID == "" || body == "" {
 		return fmt.Errorf("usage: anandfactory cases reply --case <case-id> --body <text> [--file path ...]")
 	}
-	var result *anandfactory.Comment
+	var result *anandfactory.CommentResult
 	var err error
 	if len(files) > 0 {
 		result, err = c.sdk.ReplyCaseWithFiles(c.ctx(), caseID, body, files)
