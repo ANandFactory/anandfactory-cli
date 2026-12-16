@@ -104,6 +104,10 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdRevisionUpdate(c, args[1:])
 		case "delete", "rm":
 			return cmdRevisionDelete(c, args[1:])
+		case "changelog":
+			return cmdRevisionChangelog(c, args[1:])
+		case "lock":
+			return cmdRevisionLock(c, args[1:])
 		default:
 			return fmt.Errorf("unknown subcommand: revisions %s", args[0])
 		}
@@ -365,7 +369,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "patches":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, show, upload, comment, link-run, submit, apply, reject, resubmit")
+			return fmt.Errorf("subcommand required: list, create, show, update, upload, files, comment, link-run, submit, apply, reject, resubmit")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -374,6 +378,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdRevPatchCreate(c, args[1:])
 		case "show":
 			return cmdRevPatchShow(c, args[1:])
+		case "update":
+			return cmdRevPatchUpdate(c, args[1:])
 		case "upload":
 			return cmdRevPatchUpload(c, args[1:])
 		case "comment":
@@ -390,6 +396,8 @@ func dispatch(c *client, cmd string, args []string) error {
 			return cmdRevPatchResubmit(c, args[1:])
 		case "download", "dl":
 			return cmdPatchDownload(c, args[1:])
+		case "files":
+			return cmdRevPatchFiles(c, args[1:])
 		case "program-list":
 			return cmdPatchList(c, args[1:])
 		case "program-create":
@@ -988,14 +996,49 @@ func cmdRevisionList(c *client, args []string) error {
 }
 
 func cmdRevisionCreate(c *client, args []string) error {
-	productID, err := needArg(args, 0, "product ID")
-	if err != nil {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: revisions create <product_id> <name> [--from <revision_id> --include-patches <id1>,<id2>,...]")
+	}
+	productID := args[0]
+	var name, fromRevID, patchesStr string
+	var positionals []string
+	for i := 1; i < len(args); i++ {
+		if args[i] == "--from" && i+1 < len(args) {
+			fromRevID = args[i+1]
+			i++
+		} else if args[i] == "--include-patches" && i+1 < len(args) {
+			patchesStr = args[i+1]
+			i++
+		} else {
+			positionals = append(positionals, args[i])
+		}
+	}
+	if len(positionals) > 0 {
+		name = positionals[0]
+	}
+	if name == "" {
 		return fmt.Errorf("usage: revisions create <product_id> <name>")
 	}
-	name, err := needArg(args, 1, "name")
-	if err != nil {
-		return fmt.Errorf("usage: revisions create <product_id> <name>")
+
+	if fromRevID != "" && patchesStr != "" {
+		patchIDs := strings.Split(patchesStr, ",")
+		params := anandfactory.CreateRevisionFromPatchesParams{
+			Name:           name,
+			FromRevisionID: fromRevID,
+			PatchIDs:       patchIDs,
+		}
+		result, err := c.sdk.CreateRevisionFromPatches(c.ctx(), productID, params)
+		if err != nil {
+			return err
+		}
+		c.printAnyResult(result.Revision,
+			fmt.Sprintf("Created locked revision %s from %s with %d patches applied", result.Revision.ID, fromRevID, len(patchIDs)),
+			fmt.Sprintf("Files: %d", len(result.Files)),
+			fmt.Sprintf("anandfactory revisions changelog %s", result.Revision.ID),
+		)
+		return nil
 	}
+
 	if c.dryRun {
 		data, _ := c.dryRunResult("POST", "/products/"+productID+"/revisions", map[string]string{"name": name})
 		c.printResult(data)
@@ -1024,6 +1067,54 @@ func cmdRevisionGet(c *client, args []string) error {
 	c.printAnyResult(revision,
 		fmt.Sprintf("anandfactory files list %s", id),
 	)
+	return nil
+}
+
+func cmdRevisionChangelog(c *client, args []string) error {
+	id, err := needArg(args, 0, "revision ID")
+	if err != nil {
+		return fmt.Errorf("usage: revisions changelog <revision_id>")
+	}
+	changelog, err := c.sdk.GetRevisionChangelog(c.ctx(), id)
+	if err != nil {
+		return err
+	}
+	if len(changelog) == 0 {
+		fmt.Println("No changelog (revision was not created from patches)")
+		return nil
+	}
+	for _, e := range changelog {
+		switch e.Action {
+		case "added":
+			fmt.Printf("  + %s/%s (from patch %s)\n", e.Category, e.FileName, e.PatchSubject)
+		case "changed":
+			fmt.Printf("  ~ %s/%s %s -> %s (from patch %s)\n", e.Category, e.FileName, shortHash(e.OldHash), shortHash(e.NewHash), e.PatchSubject)
+		case "removed":
+			fmt.Printf("  - %s/%s\n", e.Category, e.FileName)
+		case "unchanged":
+			fmt.Printf("    %s/%s\n", e.Category, e.FileName)
+		}
+	}
+	return nil
+}
+
+func shortHash(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
+
+func cmdRevisionLock(c *client, args []string) error {
+	id, err := needArg(args, 0, "revision ID")
+	if err != nil {
+		return fmt.Errorf("usage: revisions lock <revision_id>")
+	}
+	revision, err := c.sdk.LockRevision(c.ctx(), id)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(revision, "Revision locked — no further file mutations allowed")
 	return nil
 }
 
@@ -2865,6 +2956,34 @@ func cmdRevPatchShow(c *client, args []string) error {
 	return nil
 }
 
+func cmdRevPatchUpdate(c *client, args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: patches update <patch_id> subject=<text> [body=<text>]")
+	}
+	id := args[0]
+	params := anandfactory.PatchCreateParams{}
+	for _, a := range args[1:] {
+		parts := strings.SplitN(a, "=", 2)
+		if len(parts) != 2 {
+			return fmt.Errorf("invalid key=value: %s", a)
+		}
+		switch parts[0] {
+		case "subject":
+			params.Subject = parts[1]
+		case "body":
+			params.Body = parts[1]
+		default:
+			return fmt.Errorf("unknown field: %s (valid: subject, body)", parts[0])
+		}
+	}
+	patch, err := c.sdk.UpdatePatch(c.ctx(), id, params)
+	if err != nil {
+		return err
+	}
+	c.printAnyResult(patch)
+	return nil
+}
+
 func cmdRevPatchUpload(c *client, args []string) error {
 	if len(args) < 2 {
 		return fmt.Errorf("usage: patches upload <patch_id> <file> [--replaces <file_id>]")
@@ -3016,6 +3135,61 @@ func cmdRevPatchResubmit(c *client, args []string) error {
 	}
 	c.printAnyResult(patch, "patches upload <new_patch_id> <file>", "patches submit <new_patch_id>")
 	return nil
+}
+
+func cmdRevPatchFiles(c *client, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: patches files <list|delete> <patch_id> [file_id]")
+	}
+	switch args[0] {
+	case "list", "ls":
+		patchID, err := needArg(args, 1, "patch ID")
+		if err != nil {
+			return fmt.Errorf("usage: patches files list <patch_id>")
+		}
+		files, err := c.sdk.ListPatchFiles(c.ctx(), patchID, nil)
+		if err != nil {
+			return err
+		}
+		if c.jsonOutput {
+			c.printAnyResult(files)
+			return nil
+		}
+		if len(files) == 0 {
+			fmt.Println("No files on this patch.")
+			return nil
+		}
+		rows := [][]string{}
+		for _, f := range files {
+			hash := ""
+			if f.ContentHash != "" && len(f.ContentHash) > 12 {
+				hash = f.ContentHash[:12]
+			}
+			replaces := ""
+			if f.ReplacesFileID != "" && len(f.ReplacesFileID) >= 8 {
+				replaces = f.ReplacesFileID[:8]
+			}
+			rows = append(rows, []string{truncID(f.ID), f.Filename, fmt.Sprintf("%d", f.Size), hash, replaces, f.CreatedAt.Format("2006-01-02 15:04")})
+		}
+		c.printTable([]string{"ID", "Filename", "Size", "Hash", "Replaces", "Created"}, rows)
+		return nil
+	case "delete", "rm":
+		patchID, err := needArg(args, 1, "patch ID")
+		if err != nil {
+			return fmt.Errorf("usage: patches files delete <patch_id> <file_id>")
+		}
+		fileID, err := needArg(args, 2, "file ID")
+		if err != nil {
+			return fmt.Errorf("usage: patches files delete <patch_id> <file_id>")
+		}
+		if err := c.sdk.DeletePatchFile(c.ctx(), patchID, fileID); err != nil {
+			return err
+		}
+		fmt.Println("Deleted.")
+		return nil
+	default:
+		return fmt.Errorf("unknown subcommand: patches files %s (valid: list, delete)", args[0])
+	}
 }
 
 // --- Identity ---

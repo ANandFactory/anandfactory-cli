@@ -3,6 +3,7 @@ module anandfactory/cmd/cli
 go 1.26.0
 
 require (
+	anandfactory/pkg/report v0.0.0-00010101000000-000000000000
 	anandfactory/sdk v0.0.0
 	github.com/gorilla/websocket v1.5.3
 	go.opentelemetry.io/otel v1.48.0
@@ -33,5 +34,7 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
+
+replace anandfactory/pkg/report => ../../pkg/report
 
 replace anandfactory/sdk => ../../sdk/go
