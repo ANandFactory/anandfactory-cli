@@ -2167,6 +2167,9 @@ func cmdRunList(c *client, args []string) error {
 	if v := flagVal(os.Args, "--verdict"); v != "" {
 		params.Set("verdict", v)
 	}
+	if v := flagVal(os.Args, "--device-id"); v != "" {
+		params.Set("device_id", v)
+	}
 	if v := flagVal(os.Args, "--limit"); v != "" {
 		params.Set("limit", v)
 	}
@@ -2180,6 +2183,7 @@ func cmdRunList(c *client, args []string) error {
 	bc := []string{
 		"anandfactory runs get <station_id> <run_id>",
 		"anandfactory runs list --serial <serial>",
+		"anandfactory runs list --device-id <device_id_or_uuid>",
 		"anandfactory runs list --station <station_id>",
 		"anandfactory runs list --verdict PASS",
 	}
