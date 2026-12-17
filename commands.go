@@ -1832,10 +1832,9 @@ func cmdReleaseList(c *client, args []string) error {
 
 func cmdReleaseCreate(c *client, args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: releases create <program_id> <version> [notes=<text>] [build_ref=<ref>] [status=draft|published]\n       releases create <program_id> version=<ver> [notes=<text>] [build_ref=<ref>] [status=draft|published]")
+		return fmt.Errorf("usage: releases create <program_id> <version> [notes=<text>] [build_ref=<ref>]\n       releases create <program_id> version=<ver> [notes=<text>] [build_ref=<ref>]\n       to publish: releases publish <id>")
 	}
 	var params anandfactory.ReleaseCreateParams
-	publishAfter := false
 	if strings.Contains(args[1], "=") {
 		for _, arg := range args[1:] {
 			parts := strings.SplitN(arg, "=", 2)
@@ -1848,11 +1847,9 @@ func cmdReleaseCreate(c *client, args []string) error {
 				case "build_ref":
 					params.BuildRef = parts[1]
 				case "status":
-					if parts[1] == "published" {
-						publishAfter = true
-					}
+					return fmt.Errorf("status cannot be set at creation — use 'releases publish <id>' after a successful test run")
 				default:
-					return fmt.Errorf("unknown parameter %q (valid: version, notes, build_ref, status)", parts[0])
+					return fmt.Errorf("unknown parameter %q (valid: version, notes, build_ref)", parts[0])
 				}
 			}
 		}
@@ -1867,11 +1864,9 @@ func cmdReleaseCreate(c *client, args []string) error {
 				case "build_ref":
 					params.BuildRef = parts[1]
 				case "status":
-					if parts[1] == "published" {
-						publishAfter = true
-					}
+					return fmt.Errorf("status cannot be set at creation — use 'releases publish <id>' after a successful test run")
 				default:
-					return fmt.Errorf("unknown parameter %q (valid: notes, build_ref, status)", parts[0])
+					return fmt.Errorf("unknown parameter %q (valid: notes, build_ref)", parts[0])
 				}
 			}
 		}
@@ -1888,14 +1883,8 @@ func cmdReleaseCreate(c *client, args []string) error {
 	if err != nil {
 		return err
 	}
-	if publishAfter {
-		release, err = c.sdk.PublishRelease(c.ctx(), release.ID)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "warning: publish failed: %v\n", err)
-		}
-	}
 	c.printAnyResult(release,
-		"anandfactory releases update <id> status=published",
+		"anandfactory releases publish <id>",
 		"anandfactory stations build <station_id> <target>",
 	)
 	return nil
@@ -1917,7 +1906,7 @@ func cmdReleaseGet(c *client, args []string) error {
 func cmdReleaseUpdate(c *client, args []string) error {
 	id, err := needArg(args, 0, "release ID")
 	if err != nil {
-		return fmt.Errorf("usage: releases update <release_id> [version=<v>] [notes=<text>] [build_ref=<ref>] [status=draft|published]")
+		return fmt.Errorf("usage: releases update <release_id> [notes=<text>] [build_ref=<ref>] [git_commit=<sha>]\n       to publish: releases publish <release_id>")
 	}
 	var params anandfactory.ReleaseUpdateParams
 	hasUpdate := false
@@ -1926,8 +1915,7 @@ func cmdReleaseUpdate(c *client, args []string) error {
 		if len(parts) == 2 {
 			switch parts[0] {
 			case "status":
-				params.Status = parts[1]
-				hasUpdate = true
+				return fmt.Errorf("status cannot be changed via update — use 'releases publish <id>' instead")
 			case "notes":
 				params.Notes = parts[1]
 				hasUpdate = true
