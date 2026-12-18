@@ -836,7 +836,7 @@ func phaseWSOpenWithMarker(name, endpoint, token, deviceID string, seqStart uint
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/stream"
+	wsURL += "/v1/vault/ingest"
 
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	headers := http.Header{}
@@ -950,7 +950,7 @@ func phaseVerifyContent(endpoint, token, deviceID string, overlapFrames int, mar
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 
-	url := fmt.Sprintf("%s/media/%s/entries?limit=1000", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1000", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 
@@ -972,7 +972,7 @@ func phaseVerifyContent(endpoint, token, deviceID string, overlapFrames int, mar
 		}
 	}
 
-	segURL := fmt.Sprintf("%s/media/%s/segments", endpoint, deviceID)
+	segURL := fmt.Sprintf("%s/v1/vault/%s/segments", endpoint, deviceID)
 	segReq, _ := http.NewRequest("GET", segURL, nil)
 	segReq.Header.Set("Authorization", "Bearer "+token)
 	segResp, err := httpClient.Do(segReq)
@@ -1005,7 +1005,7 @@ func phaseWaitMerge(endpoint, token, deviceID string, minEntries int, verbose bo
 
 	for time.Now().Before(deadline) {
 		poll++
-		url := fmt.Sprintf("%s/media/%s/entries?limit=1000", endpoint, deviceID)
+		url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1000", endpoint, deviceID)
 		req, _ := http.NewRequest("GET", url, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 
@@ -1054,7 +1054,7 @@ func phaseWSOpen(name, endpoint, token, deviceID string, seqStart uint64, frames
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/stream"
+	wsURL += "/v1/vault/ingest"
 
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	headers := http.Header{}
@@ -1180,7 +1180,7 @@ func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int
 
 	// Check entries for unique LSNs and no duplicate seqs.
 	// Use json.Decoder with UseNumber to avoid float64 precision loss on large LSNs.
-	url := fmt.Sprintf("%s/media/%s/entries?limit=1000", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1000", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 
@@ -1231,7 +1231,7 @@ func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int
 	}
 
 	segCount := 0
-	url = fmt.Sprintf("%s/media/%s/segments", endpoint, deviceID)
+	url = fmt.Sprintf("%s/v1/vault/%s/segments", endpoint, deviceID)
 	req, _ = http.NewRequest("GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err = httpClient.Do(req)
@@ -1330,7 +1330,7 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/stream"
+	wsURL += "/v1/vault/ingest"
 
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	headers := http.Header{}
@@ -1440,7 +1440,7 @@ func phaseOfflineSync(endpoint, token, deviceID string, seqStart uint64, frames 
 	w.WriteField("recorded_at", strconv.FormatInt(recordedAt, 10))
 	w.Close()
 
-	url := fmt.Sprintf("%s/media/%s/upload", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/media/%s/upload", endpoint, deviceID)
 	req, _ := http.NewRequest("POST", url, &body)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", w.FormDataContentType())
@@ -1477,7 +1477,7 @@ func phaseRetrieve(endpoint, token, deviceID string, expectedFrames int) mediaTe
 
 	for time.Now().Before(deadline) {
 		attempt++
-		url := fmt.Sprintf("%s/media/%s/entries?limit=1000", endpoint, deviceID)
+		url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1000", endpoint, deviceID)
 		req, _ := http.NewRequest("GET", url, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 
@@ -1593,9 +1593,9 @@ func finishTest(c *client, result *mediaTestReport, start time.Time) error {
 		result.Links = map[string]string{
 			"portal":   fmt.Sprintf("%s/#services/media/%s", platformURL, result.DeviceID),
 			"status":   fmt.Sprintf("%s/status/%s", result.Endpoint, result.DeviceID),
-			"entries":  fmt.Sprintf("%s/media/%s/entries?limit=100", result.Endpoint, result.DeviceID),
-			"segments": fmt.Sprintf("%s/media/%s/segments", result.Endpoint, result.DeviceID),
-			"hls":      fmt.Sprintf("%s/media/%s/hls/playlist.m3u8", result.Endpoint, result.DeviceID),
+			"entries":  fmt.Sprintf("%s/v1/vault/%s/entries?limit=100", result.Endpoint, result.DeviceID),
+			"segments": fmt.Sprintf("%s/v1/vault/%s/segments", result.Endpoint, result.DeviceID),
+			"hls":      fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", result.Endpoint, result.DeviceID),
 		}
 	}
 
@@ -1735,7 +1735,7 @@ func phaseFileUpload(name, endpoint, token, deviceID string, recordedAt int64, d
 	w.WriteField("recorded_at", strconv.FormatInt(recordedAt, 10))
 	w.Close()
 
-	url := fmt.Sprintf("%s/media/%s/upload", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/media/%s/upload", endpoint, deviceID)
 	req, _ := http.NewRequest("POST", url, &body)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", w.FormDataContentType())
@@ -1775,7 +1775,7 @@ func phaseFileUploadVerify(endpoint, token, deviceID string, from, to int64, exp
 
 	for time.Now().Before(deadline) {
 		attempt++
-		url := fmt.Sprintf("%s/media/%s/entries?from=%d&to=%d&limit=1000", endpoint, deviceID, from, to)
+		url := fmt.Sprintf("%s/v1/vault/%s/entries?from=%d&to=%d&limit=1000", endpoint, deviceID, from, to)
 		req, _ := http.NewRequest("GET", url, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 
@@ -2040,7 +2040,7 @@ func phaseGenerateAndUpload(name, endpoint string, auth mediaTestAuth, deviceID 
 	w.WriteField("recorded_at", strconv.FormatInt(time.Now().Add(-dur).UnixMilli(), 10))
 	w.Close()
 
-	url := fmt.Sprintf("%s/media/%s/upload", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/media/%s/upload", endpoint, deviceID)
 	req, _ := http.NewRequest("POST", url, &body)
 	auth.SetHeader(req)
 	req.Header.Set("Content-Type", w.FormDataContentType())
@@ -2120,7 +2120,7 @@ func generateVideoFFmpeg(dur time.Duration) ([]byte, error) {
 
 func phaseHLSVerify(endpoint string, auth mediaTestAuth, deviceID string, expectedDur time.Duration) mediaTestPhase {
 	t0 := time.Now()
-	url := fmt.Sprintf("%s/media/%s/hls/playlist.m3u8", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
 	auth.SetHeader(req)
 
@@ -2251,7 +2251,7 @@ func phaseShareHLSVerify(endpoint string, auth mediaTestAuth, deviceID, shareTok
 	t0 := time.Now()
 
 	// Fetch playlist from main API to get segment ranges
-	playlistURL := fmt.Sprintf("%s/media/%s/hls/playlist.m3u8", endpoint, deviceID)
+	playlistURL := fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", playlistURL, nil)
 	auth.SetHeader(req)
 	pResp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
@@ -2301,7 +2301,7 @@ func phaseShareHLSVerify(endpoint string, auth mediaTestAuth, deviceID, shareTok
 func phaseRevokeShare(endpoint string, auth mediaTestAuth, deviceID, shareToken string) mediaTestPhase {
 	t0 := time.Now()
 
-	url := fmt.Sprintf("%s/media/%s/shares", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/vault/%s/shares", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
 	auth.SetHeader(req)
 
@@ -2327,7 +2327,7 @@ func phaseRevokeShare(endpoint string, auth mediaTestAuth, deviceID, shareToken 
 		return mediaTestPhase{Name: "revoke-share", Status: "pass", Duration: ms(t0), Detail: "share not found (may already be cleaned up)"}
 	}
 
-	delURL := fmt.Sprintf("%s/media/%s/shares/%s", endpoint, deviceID, shareID)
+	delURL := fmt.Sprintf("%s/v1/vault/%s/shares/%s", endpoint, deviceID, shareID)
 	delReq, _ := http.NewRequest("DELETE", delURL, nil)
 	auth.SetHeader(delReq)
 
@@ -2707,7 +2707,7 @@ func phaseWSStream(endpoint string, auth mediaTestAuth, deviceID string, lane in
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/stream"
+	wsURL += "/v1/vault/ingest"
 
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	headers := http.Header{}
@@ -2810,7 +2810,7 @@ func phaseWSStreamRealtime(endpoint string, auth mediaTestAuth, deviceID string,
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/stream"
+	wsURL += "/v1/vault/ingest"
 
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	headers := http.Header{}
@@ -2927,7 +2927,7 @@ func phaseWaitForEntries(endpoint string, auth mediaTestAuth, deviceID string, t
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
 	for time.Now().Before(deadline) {
-		url := fmt.Sprintf("%s/media/%s/entries?limit=1", endpoint, deviceID)
+		url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1", endpoint, deviceID)
 		req, _ := http.NewRequest("GET", url, nil)
 		auth.SetHeader(req)
 
@@ -2967,7 +2967,7 @@ func phaseWaitForEntries(endpoint string, auth mediaTestAuth, deviceID string, t
 
 func phaseCheckEntries(endpoint string, auth mediaTestAuth, deviceID string) mediaTestPhase {
 	t0 := time.Now()
-	url := fmt.Sprintf("%s/media/%s/entries?limit=1", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
 	auth.SetHeader(req)
 
@@ -3323,7 +3323,7 @@ func runRealworldScenario(c *client, result *mediaTestReport, endpoint string, a
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/stream"
+	wsURL += "/v1/vault/ingest"
 
 	t0 := time.Now()
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
@@ -3517,7 +3517,7 @@ func phaseRecordingLatency(endpoint string, auth mediaTestAuth, deviceID string)
 	deadline := time.Now().Add(90 * time.Second)
 
 	for time.Now().Before(deadline) {
-		url := fmt.Sprintf("%s/media/recordings?root_id=%s&limit=1", endpoint, deviceID)
+		url := fmt.Sprintf("%s/v1/media/recordings?root_id=%s&limit=1", endpoint, deviceID)
 		req, _ := http.NewRequest("GET", url, nil)
 		auth.SetHeader(req)
 
@@ -3567,7 +3567,7 @@ func runBacklogDrainScenario(c *client, result *mediaTestReport, endpoint string
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/stream"
+	wsURL += "/v1/vault/ingest"
 
 	opusPayload := make([]byte, 70)
 	for i := range opusPayload {
@@ -3791,7 +3791,7 @@ func runWatermarkResumeScenario(c *client, result *mediaTestReport, endpoint str
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/stream"
+	wsURL += "/v1/vault/ingest"
 
 	makeConn := func(name string) (*websocket.Conn, uint64, mediaTestPhase) {
 		t0 := time.Now()
@@ -3969,7 +3969,7 @@ func runLiveLatencyScenario(c *client, result *mediaTestReport, endpoint string,
 	// Phase 2: open WS and start streaming
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/stream"
+	wsURL += "/v1/vault/ingest"
 
 	t0 = time.Now()
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
