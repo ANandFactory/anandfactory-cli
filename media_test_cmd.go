@@ -1528,7 +1528,7 @@ func phaseStatus(endpoint, token, deviceID string, expectedWatermark int) mediaT
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
-	url := fmt.Sprintf("%s/status/%s", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/vault/status/%s", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 
@@ -1592,7 +1592,7 @@ func finishTest(c *client, result *mediaTestReport, start time.Time) error {
 		}
 		result.Links = map[string]string{
 			"portal":   fmt.Sprintf("%s/#services/media/%s", platformURL, result.DeviceID),
-			"status":   fmt.Sprintf("%s/status/%s", result.Endpoint, result.DeviceID),
+			"status":   fmt.Sprintf("%s/v1/vault/status/%s", result.Endpoint, result.DeviceID),
 			"entries":  fmt.Sprintf("%s/v1/vault/%s/entries?limit=100", result.Endpoint, result.DeviceID),
 			"segments": fmt.Sprintf("%s/v1/vault/%s/segments", result.Endpoint, result.DeviceID),
 			"hls":      fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", result.Endpoint, result.DeviceID),
