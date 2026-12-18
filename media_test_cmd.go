@@ -3011,7 +3011,7 @@ func phaseCheckEntries(endpoint string, auth mediaTestAuth, deviceID string) med
 	}
 }
 
-// phaseRetrieveAuth is like phaseRetrieve but uses mediaTestAuth and v2/vault paths.
+// phaseRetrieveAuth is like phaseRetrieve but uses mediaTestAuth.
 func phaseRetrieveAuth(endpoint string, auth mediaTestAuth, deviceID string, expectedFrames int) mediaTestPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
@@ -3069,7 +3069,7 @@ func phaseRetrieveAuth(endpoint string, auth mediaTestAuth, deviceID string, exp
 	}
 }
 
-// phaseIntegrityAuth is like phaseIntegrity but uses mediaTestAuth and v2/vault paths.
+// phaseIntegrityAuth is like phaseIntegrity but uses mediaTestAuth.
 func phaseIntegrityAuth(endpoint string, auth mediaTestAuth, deviceID string, expectedFrames int) mediaTestPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
@@ -3171,7 +3171,7 @@ func phaseIntegrityAuth(endpoint string, auth mediaTestAuth, deviceID string, ex
 	}
 }
 
-// phaseWaitForEntriesV2 is like phaseWaitForEntries but uses v2/vault paths.
+// phaseWaitForEntriesV2 is like phaseWaitForEntries but uses mediaTestAuth.
 func phaseWaitForEntriesV2(endpoint string, auth mediaTestAuth, deviceID string, timeout time.Duration) mediaTestPhase {
 	t0 := time.Now()
 	deadline := time.Now().Add(timeout)
