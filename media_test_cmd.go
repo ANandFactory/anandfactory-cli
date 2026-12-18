@@ -2154,7 +2154,7 @@ func phaseHLSVerify(endpoint string, auth mediaTestAuth, deviceID string, expect
 
 func phaseCreateShare(endpoint string, auth mediaTestAuth, deviceID string) (string, mediaTestPhase) {
 	t0 := time.Now()
-	url := fmt.Sprintf("%s/v2/vault/%s/shares", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/vault/%s/shares", endpoint, deviceID)
 	payload := `{"scope":"live","permissions":["listen","view"]}`
 	req, _ := http.NewRequest("POST", url, strings.NewReader(payload))
 	auth.SetHeader(req)
@@ -3010,7 +3010,7 @@ func phaseRetrieveAuth(endpoint string, auth mediaTestAuth, deviceID string, exp
 
 	for time.Now().Before(deadline) {
 		attempt++
-		url := fmt.Sprintf("%s/v2/vault/%s/entries?limit=1000", endpoint, deviceID)
+		url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1000", endpoint, deviceID)
 		req, _ := http.NewRequest("GET", url, nil)
 		auth.SetHeader(req)
 
@@ -3062,7 +3062,7 @@ func phaseIntegrityAuth(endpoint string, auth mediaTestAuth, deviceID string, ex
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
-	url := fmt.Sprintf("%s/v2/vault/%s/entries?limit=1000", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1000", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
 	auth.SetHeader(req)
 
@@ -3113,7 +3113,7 @@ func phaseIntegrityAuth(endpoint string, auth mediaTestAuth, deviceID string, ex
 	}
 
 	segCount := 0
-	segURL := fmt.Sprintf("%s/v2/vault/%s/segments", endpoint, deviceID)
+	segURL := fmt.Sprintf("%s/v1/vault/%s/segments", endpoint, deviceID)
 	segReq, _ := http.NewRequest("GET", segURL, nil)
 	auth.SetHeader(segReq)
 	segResp, err := httpClient.Do(segReq)
@@ -3166,7 +3166,7 @@ func phaseWaitForEntriesV2(endpoint string, auth mediaTestAuth, deviceID string,
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
 	for time.Now().Before(deadline) {
-		url := fmt.Sprintf("%s/v2/vault/%s/entries?limit=1", endpoint, deviceID)
+		url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1", endpoint, deviceID)
 		req, _ := http.NewRequest("GET", url, nil)
 		auth.SetHeader(req)
 
@@ -3212,7 +3212,7 @@ func phaseRecordingLatencyV2(endpoint string, auth mediaTestAuth, deviceID strin
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
 	// Check if recordings endpoint knows about this device
-	url := fmt.Sprintf("%s/v2/media/recordings?device=%s&limit=1", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/media/recordings?device=%s&limit=1", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
 	auth.SetHeader(req)
 
@@ -3269,7 +3269,7 @@ func phaseRecordingLatencyV2(endpoint string, auth mediaTestAuth, deviceID strin
 // phaseHLSVerifyV2 uses v2 paths for HLS verification.
 func phaseHLSVerifyV2(endpoint string, auth mediaTestAuth, deviceID string, expectedDur time.Duration) mediaTestPhase {
 	t0 := time.Now()
-	url := fmt.Sprintf("%s/v2/media/%s/hls/playlist.m3u8", endpoint, deviceID)
+	url := fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
 	auth.SetHeader(req)
 
