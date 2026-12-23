@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -50,6 +51,12 @@ func dispatch(c *client, cmd string, args []string) error {
 	switch cmd {
 	case "stats":
 		return cmdStats(c)
+
+	case "inspect":
+		if len(args) == 0 {
+			return fmt.Errorf("subcommand required: summary, api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot")
+		}
+		return cmdInspect(c, args[0])
 
 	case "products":
 		if len(args) == 0 {
@@ -713,6 +720,91 @@ func cmdStats(c *client) error {
 	fmt.Printf("  Releases:  %d\n", stats.ProgramReleases)
 	fmt.Fprintf(os.Stderr, "\n--- next steps ---\n  anandfactory products list\n  anandfactory stations list\n  anandfactory orgs list\n")
 	return nil
+}
+
+// --- Inspect ---
+
+func cmdInspect(c *client, sub string) error {
+	ctx := c.ctx()
+	switch sub {
+	case "summary":
+		s, err := c.sdk.InspectSummary(ctx)
+		if err != nil {
+			return err
+		}
+		if c.jsonOutput {
+			c.printAnyResult(s)
+			return nil
+		}
+		sections := []struct {
+			title  string
+			result anandfactory.InspectResult
+		}{
+			{"API Traffic (req/s)", s.Traffic},
+			{"API Latency P95 (ms)", s.Latency},
+			{"API Errors (err/s)", s.APIErrors},
+			{"PG Errors", s.DBErrors},
+		}
+		for _, sec := range sections {
+			fmt.Printf("=== %s ===\n", sec.title)
+			printInspectItems(sec.result.Items, sec.result.Kind)
+			fmt.Println()
+		}
+		return nil
+
+	case "api-traffic":
+		return inspectSingle(c, sub, c.sdk.InspectAPITraffic)
+	case "api-latency":
+		return inspectSingle(c, sub, c.sdk.InspectAPILatency)
+	case "api-errors":
+		return inspectSingle(c, sub, c.sdk.InspectAPIErrors)
+	case "db-errors":
+		return inspectSingle(c, sub, c.sdk.InspectDBErrors)
+	case "db-slow":
+		return inspectSingle(c, sub, c.sdk.InspectDBSlow)
+	case "db-hot":
+		return inspectSingle(c, sub, c.sdk.InspectDBHot)
+	default:
+		return fmt.Errorf("unknown inspect subcommand: %s (try: summary, api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot)", sub)
+	}
+}
+
+func inspectSingle(c *client, label string, fn func(context.Context) (*anandfactory.InspectResult, error)) error {
+	r, err := fn(c.ctx())
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(r)
+		return nil
+	}
+	fmt.Printf("=== %s ===\n", label)
+	printInspectItems(r.Items, r.Kind)
+	return nil
+}
+
+func printInspectItems(items []anandfactory.InspectItem, kind string) {
+	if len(items) == 0 {
+		fmt.Println("  (none)")
+		return
+	}
+	for _, it := range items {
+		switch {
+		case it.Message != "":
+			fmt.Printf("  %6d  %s\n", it.Count, it.Message)
+		case it.DurationMs > 0:
+			fmt.Printf("  %8.0fms  %s\n", it.DurationMs, it.Query)
+		case it.TotalMs > 0:
+			fmt.Printf("  total=%7.0fms  calls=%5d  avg=%6.0fms  %s\n",
+				it.TotalMs, it.Calls, it.AvgMs, it.Query)
+		case it.Status != "":
+			fmt.Printf("  %10.4f/s  %-6s %-6s %s\n", it.Value, it.Method, it.Status, it.Route)
+		case kind == "api-latency" || kind == "latency":
+			fmt.Printf("  %10.1fms  %s\n", it.Value, it.Route)
+		default:
+			fmt.Printf("  %10.4f/s  %-6s %s\n", it.Value, it.Method, it.Route)
+		}
+	}
 }
 
 // --- Products ---
