@@ -20,26 +20,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-type mediaTestPhase struct {
-	Name     string  `json:"name"`
-	Status   string  `json:"status"`
-	Duration float64 `json:"duration_ms"`
-	Detail   string  `json:"detail,omitempty"`
-	Error    string  `json:"error,omitempty"`
-}
-
-type mediaTestReport struct {
-	DeviceID string            `json:"device_id"`
-	Scenario string            `json:"scenario"`
-	Endpoint string            `json:"endpoint"`
-	Phases   []mediaTestPhase  `json:"phases"`
-	Passed   int               `json:"passed"`
-	Failed   int               `json:"failed"`
-	Total    int               `json:"total"`
-	Duration float64           `json:"total_duration_ms"`
-	Links    map[string]string `json:"links,omitempty"`
-}
-
 var allScenarios = []string{"basic", "realistic", "file-upload", "takeover", "reconnect", "concurrent", "interleave", "burst", "collision"}
 var longScenarios = map[string]bool{"share": true, "ws-share": true, "ll-hls": true, "realworld": true, "backlog-drain": true, "watermark-resume": true, "live-latency": true}
 
@@ -148,7 +128,7 @@ func resolveScenarios(input string) []string {
 func runParallelScenarios(c *client, scenarios []string, session, endpointOverride, deviceSerial, programID string, frames int, verbose bool) error {
 	type scenarioResult struct {
 		scenario string
-		report   mediaTestReport
+		report   testReport
 		err      error
 	}
 
@@ -167,7 +147,7 @@ func runParallelScenarios(c *client, scenarios []string, session, endpointOverri
 			// Each scenario gets its own device ID
 			deviceID := fmt.Sprintf("test-%d-%s", time.Now().UnixNano()/1e6, name)
 			scStart := time.Now()
-			result := mediaTestReport{DeviceID: deviceID, Scenario: name}
+			result := testReport{DeviceID: deviceID, Scenario: name}
 
 			var sessToken, mediaEndpoint string
 			if session != "" {
@@ -178,7 +158,7 @@ func runParallelScenarios(c *client, scenarios []string, session, endpointOverri
 					mediaEndpoint = c.sdk.BaseURL()
 				}
 			} else {
-				var ph mediaTestPhase
+				var ph testPhase
 				sessToken, mediaEndpoint, ph = phaseSession(c, deviceSerial, programID)
 				if ph.Status == "fail" {
 					result.Phases = append(result.Phases, ph)
@@ -234,7 +214,7 @@ func runParallelScenarios(c *client, scenarios []string, session, endpointOverri
 	}
 
 	if c.jsonOutput {
-		allReports := make([]mediaTestReport, len(results))
+		allReports := make([]testReport, len(results))
 		for i, r := range results {
 			allReports[i] = r.report
 		}
@@ -256,7 +236,7 @@ func runParallelScenarios(c *client, scenarios []string, session, endpointOverri
 	return nil
 }
 
-func runScenario(result *mediaTestReport, name, endpoint, token, deviceID string, frames int, start time.Time) {
+func runScenario(result *testReport, name, endpoint, token, deviceID string, frames int, start time.Time) {
 	switch name {
 	case "realistic":
 		runRealisticScenario(nil, result, endpoint, token, deviceID, frames, false, start)
@@ -282,14 +262,14 @@ func runScenario(result *mediaTestReport, name, endpoint, token, deviceID string
 func runSingleScenario(c *client, scenario, session, endpointOverride, deviceSerial, programID string, frames int, verbose bool) error {
 	deviceID := fmt.Sprintf("test-%d", time.Now().Unix())
 	start := time.Now()
-	result := mediaTestReport{DeviceID: deviceID, Scenario: scenario}
+	result := testReport{DeviceID: deviceID, Scenario: scenario}
 
 	if !c.jsonOutput {
 		fmt.Printf("\nservices media test — %s (%d frames/phase)\n\n", scenario, frames)
 	}
 
 	var sessToken, mediaEndpoint string
-	var ph mediaTestPhase
+	var ph testPhase
 
 	if session != "" {
 		sessToken = session
@@ -298,7 +278,7 @@ func runSingleScenario(c *client, scenario, session, endpointOverride, deviceSer
 		} else {
 			mediaEndpoint = c.sdk.BaseURL()
 		}
-		ph = mediaTestPhase{Name: "session", Status: "pass", Duration: 0, Detail: fmt.Sprintf("provided via --session, endpoint=%s", mediaEndpoint)}
+		ph = testPhase{Name: "session", Status: "pass", Duration: 0, Detail: fmt.Sprintf("provided via --session, endpoint=%s", mediaEndpoint)}
 	} else {
 		sessToken, mediaEndpoint, ph = phaseSession(c, deviceSerial, programID)
 		if endpointOverride != "" {
@@ -334,7 +314,7 @@ func runSingleScenario(c *client, scenario, session, endpointOverride, deviceSer
 	}
 }
 
-func runBasicScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+func runBasicScenario(c *client, result *testReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
 	ph := phaseRecord("record", endpoint, token, deviceID, 1, frames)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
@@ -356,7 +336,7 @@ func runBasicScenario(c *client, result *mediaTestReport, endpoint, token, devic
 // runRealisticScenario simulates: online recording → offline buffer → resume online.
 // This is what happens when a user wearing the device walks out of WiFi range
 // and comes back — the device syncs its offline buffer then resumes live streaming.
-func runRealisticScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+func runRealisticScenario(c *client, result *testReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
 	// online-1: user starts recording (live WS stream)
 	ph := phaseRecord("online-1", endpoint, token, deviceID, 1, frames)
 	result.Phases = append(result.Phases, ph)
@@ -401,7 +381,7 @@ func runRealisticScenario(c *client, result *mediaTestReport, endpoint, token, d
 // WS-1 opens and starts streaming, then simultaneously: WS-2 connects (steals the
 // holding key), offline sync fires, and WS-1 keeps sending — all writing to ch0.
 // Verifies zero data loss, unique LSNs, and no orphaned pending segments.
-func runConcurrentScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+func runConcurrentScenario(c *client, result *testReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
 	// Phase: ws-1-init — open WS-1 and send initial frames
 	ws1, ph := phaseWSOpen("ws-1-init", endpoint, token, deviceID, 1, frames)
 	result.Phases = append(result.Phases, ph)
@@ -426,7 +406,7 @@ func runConcurrentScenario(c *client, result *mediaTestReport, endpoint, token, 
 
 	type parResult struct {
 		name string
-		ph   mediaTestPhase
+		ph   testPhase
 		ws   *wsConn
 	}
 	ch := make(chan parResult, 3)
@@ -457,7 +437,7 @@ func runConcurrentScenario(c *client, result *mediaTestReport, endpoint, token, 
 	for r := range ch {
 		// ws-1-par may fail because ws-2-par takes over and kills ws-1 — that's expected
 		if r.name == "ws-1-par" && r.ph.Status == "fail" {
-			r.ph = mediaTestPhase{Name: "ws-1-par", Status: "pass", Duration: r.ph.Duration,
+			r.ph = testPhase{Name: "ws-1-par", Status: "pass", Duration: r.ph.Duration,
 				Detail: "server closed stale conn (expected takeover race)"}
 		}
 		result.Phases = append(result.Phases, r.ph)
@@ -470,7 +450,7 @@ func runConcurrentScenario(c *client, result *mediaTestReport, endpoint, token, 
 	// Phase: ws-1-late — WS-1 is already dead (server closed it on takeover)
 	latePh := sendFramesOnConn(ws1.conn, "ws-1-late", seq, 1)
 	if latePh.Status == "fail" {
-		latePh = mediaTestPhase{Name: "ws-1-late", Status: "pass", Duration: latePh.Duration,
+		latePh = testPhase{Name: "ws-1-late", Status: "pass", Duration: latePh.Duration,
 			Detail: "server closed stale conn (expected takeover behavior)"}
 	}
 	result.Phases = append(result.Phases, latePh)
@@ -520,7 +500,7 @@ func runConcurrentScenario(c *client, result *mediaTestReport, endpoint, token, 
 //   ws-1 opens, streams → ws-2 opens (steals key), streams → ws-1 disconnects
 //   (data stuck in pending/key1) → wait for merger → verify ws-1's data promoted
 //   → ws-2 still streaming → ws-2 disconnects → verify all data present
-func runTakeoverScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+func runTakeoverScenario(c *client, result *testReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
 	// Phase 1: ws-1 opens and streams
 	ws1, ph := phaseWSOpen("ws-1", endpoint, token, deviceID, 1, frames)
 	result.Phases = append(result.Phases, ph)
@@ -545,7 +525,7 @@ func runTakeoverScenario(c *client, result *mediaTestReport, endpoint, token, de
 	// Phase 3: verify ws-1 is disconnected by the server (takeover closes old conn)
 	stalePh := sendFramesOnConn(ws1.conn, "ws-1-stale", seq, 1)
 	if stalePh.Status == "fail" {
-		stalePh = mediaTestPhase{Name: "ws-1-stale", Status: "pass", Duration: stalePh.Duration,
+		stalePh = testPhase{Name: "ws-1-stale", Status: "pass", Duration: stalePh.Duration,
 			Detail: "server closed stale conn (expected takeover behavior)"}
 	}
 	result.Phases = append(result.Phases, stalePh)
@@ -595,7 +575,7 @@ func runTakeoverScenario(c *client, result *mediaTestReport, endpoint, token, de
 //   → ws-2 reconnects, replays seq 8–10 (overlap) + sends new seq 11–15
 //   → ws-2 disconnects → merger gap-fills only 11–15, skips 8–10
 //   → verify: exactly 15 unique entries, no duplicates
-func runReconnectScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+func runReconnectScenario(c *client, result *testReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
 	// Phase 1: ws-1 streams a full session
 	ws1, ph := phaseWSOpen("ws-1", endpoint, token, deviceID, 1, frames*2)
 	result.Phases = append(result.Phases, ph)
@@ -662,7 +642,7 @@ func runReconnectScenario(c *client, result *mediaTestReport, endpoint, token, d
 //   → offline sync uploads another old batch (seq 110–119)
 //   → ws-1 disconnects
 //   → verify: all 30 entries present, both live + offline ranges
-func runInterleaveScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+func runInterleaveScenario(c *client, result *testReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
 	// Phase 1: ws-1 starts live stream
 	ws1, ph := phaseWSOpen("live-1", endpoint, token, deviceID, 1, frames)
 	result.Phases = append(result.Phases, ph)
@@ -719,7 +699,7 @@ func runInterleaveScenario(c *client, result *mediaTestReport, endpoint, token, 
 //   → offline sync: same 50 chunks again (retry) → server acks but gap-fill skips all
 //   → offline sync: 20 new chunks (seq 51–70)
 //   → verify: exactly 70 unique entries, no duplicates
-func runBurstScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+func runBurstScenario(c *client, result *testReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
 	// Use larger batches for burst: 10x the frame count (min 50)
 	batchSize := frames * 10
 	if batchSize < 50 {
@@ -787,7 +767,7 @@ func runBurstScenario(c *client, result *mediaTestReport, endpoint, token, devic
 //   ws-1 disconnects → pending/key1/ flushed with conflicting content
 //   wait for merger → verify pending segment preserved (not deleted)
 //   ws1's pending data must survive for user review
-func runCollisionScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
+func runCollisionScenario(c *client, result *testReport, endpoint, token, deviceID string, frames int, verbose bool, start time.Time) error {
 	markerA := byte(0xAA)
 	markerB := byte(0xBB)
 
@@ -837,7 +817,7 @@ func runCollisionScenario(c *client, result *mediaTestReport, endpoint, token, d
 	return finishTest(c, result, start)
 }
 
-func phaseWSOpenWithMarker(name, endpoint, token, deviceID string, seqStart uint64, frames int, marker byte) (*wsConn, mediaTestPhase) {
+func phaseWSOpenWithMarker(name, endpoint, token, deviceID string, seqStart uint64, frames int, marker byte) (*wsConn, testPhase) {
 	t0 := time.Now()
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
@@ -850,7 +830,7 @@ func phaseWSOpenWithMarker(name, endpoint, token, deviceID string, seqStart uint
 
 	conn, _, err := dialer.Dial(wsURL, headers)
 	if err != nil {
-		return nil, mediaTestPhase{
+		return nil, testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("ws connect: %v", err),
 		}
@@ -862,7 +842,7 @@ func phaseWSOpenWithMarker(name, endpoint, token, deviceID string, seqStart uint
 	}
 	if err := conn.WriteJSON(hello); err != nil {
 		conn.Close()
-		return nil, mediaTestPhase{
+		return nil, testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("hello: %v", err),
 		}
@@ -871,14 +851,14 @@ func phaseWSOpenWithMarker(name, endpoint, token, deviceID string, seqStart uint
 	var resume map[string]any
 	if err := conn.ReadJSON(&resume); err != nil {
 		conn.Close()
-		return nil, mediaTestPhase{
+		return nil, testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("resume: %v", err),
 		}
 	}
 	if errMsg, ok := resume["error"].(string); ok {
 		conn.Close()
-		return nil, mediaTestPhase{
+		return nil, testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("server: %s", errMsg),
 		}
@@ -901,7 +881,7 @@ func phaseWSOpenWithMarker(name, endpoint, token, deviceID string, seqStart uint
 	return &wsConn{conn: conn, holdingKey: holdingKey}, ph
 }
 
-func sendFramesWithMarker(conn *websocket.Conn, name string, seqStart uint64, frames int, marker byte) mediaTestPhase {
+func sendFramesWithMarker(conn *websocket.Conn, name string, seqStart uint64, frames int, marker byte) testPhase {
 	t0 := time.Now()
 	now := time.Now().UnixMilli()
 	audioData := make([]byte, 640)
@@ -915,7 +895,7 @@ func sendFramesWithMarker(conn *websocket.Conn, name string, seqStart uint64, fr
 		rootAt := now + int64(seq)*20
 		frame := buildTestFrame(seq, rootAt, 16000, 1, 20, uint32(seq), audioData)
 		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
-			return mediaTestPhase{
+			return testPhase{
 				Name: name, Status: "fail", Duration: ms(t0),
 				Error: fmt.Sprintf("write frame %d: %v", seq, err),
 			}
@@ -924,7 +904,7 @@ func sendFramesWithMarker(conn *websocket.Conn, name string, seqStart uint64, fr
 		for {
 			var ack map[string]any
 			if err := conn.ReadJSON(&ack); err != nil {
-				return mediaTestPhase{
+				return testPhase{
 					Name: name, Status: "fail", Duration: ms(t0),
 					Error: fmt.Sprintf("read ack %d: %v", seq, err),
 				}
@@ -934,7 +914,7 @@ func sendFramesWithMarker(conn *websocket.Conn, name string, seqStart uint64, fr
 				continue
 			}
 			if ackType != "soft_ack" {
-				return mediaTestPhase{
+				return testPhase{
 					Name: name, Status: "fail", Duration: ms(t0),
 					Error: fmt.Sprintf("frame %d: expected soft_ack, got %s", seq, ackType),
 				}
@@ -944,7 +924,7 @@ func sendFramesWithMarker(conn *websocket.Conn, name string, seqStart uint64, fr
 		acked++
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: name, Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d/%d acked (seq %d–%d)", acked, frames, seqStart, seqStart+uint64(frames)-1),
 	}
@@ -952,7 +932,7 @@ func sendFramesWithMarker(conn *websocket.Conn, name string, seqStart uint64, fr
 
 // phaseVerifyContent checks that conflicting pending data is preserved (not deleted).
 // Verifies that both sessions' data is present in the WAL.
-func phaseVerifyContent(endpoint, token, deviceID string, overlapFrames int, markerA, markerB byte) mediaTestPhase {
+func phaseVerifyContent(endpoint, token, deviceID string, overlapFrames int, markerA, markerB byte) testPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 
@@ -962,7 +942,7 @@ func phaseVerifyContent(endpoint, token, deviceID string, overlapFrames int, mar
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: "content-verify", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "content-verify", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 
@@ -997,12 +977,12 @@ func phaseVerifyContent(endpoint, token, deviceID string, overlapFrames int, mar
 
 	detail := fmt.Sprintf("entries=%d, segments=%d", count, segCount)
 	if count > 0 {
-		return mediaTestPhase{Name: "content-verify", Status: "pass", Duration: ms(t0), Detail: detail}
+		return testPhase{Name: "content-verify", Status: "pass", Duration: ms(t0), Detail: detail}
 	}
 
-	return mediaTestPhase{Name: "content-verify", Status: "fail", Duration: ms(t0), Error: "no entries found — " + detail}
+	return testPhase{Name: "content-verify", Status: "fail", Duration: ms(t0), Error: "no entries found — " + detail}
 }
-func phaseWaitMerge(endpoint, token, deviceID string, minEntries int, verbose bool) mediaTestPhase {
+func phaseWaitMerge(endpoint, token, deviceID string, minEntries int, verbose bool) testPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
@@ -1035,7 +1015,7 @@ func phaseWaitMerge(endpoint, token, deviceID string, minEntries int, verbose bo
 		}
 
 		if count >= minEntries {
-			return mediaTestPhase{
+			return testPhase{
 				Name: "entry-wait", Status: "pass", Duration: ms(t0),
 				Detail: fmt.Sprintf("%d entries after %d polls", count, poll),
 			}
@@ -1043,7 +1023,7 @@ func phaseWaitMerge(endpoint, token, deviceID string, minEntries int, verbose bo
 		time.Sleep(2 * time.Second)
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "entry-wait", Status: "fail", Duration: ms(t0),
 		Error: fmt.Sprintf("expected %d entries, not found after 30s (%d polls)", minEntries, poll),
 	}
@@ -1055,7 +1035,7 @@ type wsConn struct {
 }
 
 // phaseWSOpen connects via WS, sends HELLO, reads RESUME, sends frames, keeps connection open.
-func phaseWSOpen(name, endpoint, token, deviceID string, seqStart uint64, frames int) (*wsConn, mediaTestPhase) {
+func phaseWSOpen(name, endpoint, token, deviceID string, seqStart uint64, frames int) (*wsConn, testPhase) {
 	t0 := time.Now()
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
@@ -1068,7 +1048,7 @@ func phaseWSOpen(name, endpoint, token, deviceID string, seqStart uint64, frames
 
 	conn, _, err := dialer.Dial(wsURL, headers)
 	if err != nil {
-		return nil, mediaTestPhase{
+		return nil, testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("ws connect: %v", err),
 		}
@@ -1080,7 +1060,7 @@ func phaseWSOpen(name, endpoint, token, deviceID string, seqStart uint64, frames
 	}
 	if err := conn.WriteJSON(hello); err != nil {
 		conn.Close()
-		return nil, mediaTestPhase{
+		return nil, testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("hello: %v", err),
 		}
@@ -1089,14 +1069,14 @@ func phaseWSOpen(name, endpoint, token, deviceID string, seqStart uint64, frames
 	var resume map[string]any
 	if err := conn.ReadJSON(&resume); err != nil {
 		conn.Close()
-		return nil, mediaTestPhase{
+		return nil, testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("resume: %v", err),
 		}
 	}
 	if errMsg, ok := resume["error"].(string); ok {
 		conn.Close()
-		return nil, mediaTestPhase{
+		return nil, testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("server: %s", errMsg),
 		}
@@ -1120,7 +1100,7 @@ func phaseWSOpen(name, endpoint, token, deviceID string, seqStart uint64, frames
 }
 
 // sendFramesOnConn sends frames on an already-open WS connection. Does not close it.
-func sendFramesOnConn(conn *websocket.Conn, name string, seqStart uint64, frames int) mediaTestPhase {
+func sendFramesOnConn(conn *websocket.Conn, name string, seqStart uint64, frames int) testPhase {
 	t0 := time.Now()
 	now := time.Now().UnixMilli()
 	audioData := make([]byte, 640)
@@ -1135,7 +1115,7 @@ func sendFramesOnConn(conn *websocket.Conn, name string, seqStart uint64, frames
 		rootAt := now + int64(seq)*20
 		frame := buildTestFrame(seq, rootAt, 16000, 1, 20, uint32(seq), audioData)
 		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
-			return mediaTestPhase{
+			return testPhase{
 				Name: name, Status: "fail", Duration: ms(t0),
 				Error: fmt.Sprintf("write frame %d: %v", seq, err),
 			}
@@ -1145,7 +1125,7 @@ func sendFramesOnConn(conn *websocket.Conn, name string, seqStart uint64, frames
 		for {
 			var ack map[string]any
 			if err := conn.ReadJSON(&ack); err != nil {
-				return mediaTestPhase{
+				return testPhase{
 					Name: name, Status: "fail", Duration: ms(t0),
 					Error: fmt.Sprintf("read ack %d: %v", seq, err),
 				}
@@ -1155,7 +1135,7 @@ func sendFramesOnConn(conn *websocket.Conn, name string, seqStart uint64, frames
 				continue
 			}
 			if ackType != "soft_ack" {
-				return mediaTestPhase{
+				return testPhase{
 					Name: name, Status: "fail", Duration: ms(t0),
 					Error: fmt.Sprintf("frame %d: expected soft_ack, got %s", seq, ackType),
 				}
@@ -1165,22 +1145,22 @@ func sendFramesOnConn(conn *websocket.Conn, name string, seqStart uint64, frames
 		acked++
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: name, Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d/%d acked (seq %d–%d)", acked, frames, seqStart, seqStart+uint64(frames)-1),
 	}
 }
 
 // phaseIntegrity checks: unique monotonic LSNs, no duplicate chunk_seqs, zero pending segments.
-func phaseIntegrity(endpoint, token, deviceID string, expectedFrames int) mediaTestPhase {
+func phaseIntegrity(endpoint, token, deviceID string, expectedFrames int) testPhase {
 	return phaseIntegrityWithOpts(endpoint, token, deviceID, expectedFrames, true)
 }
 
-func phaseIntegrityCommittedOnly(endpoint, token, deviceID string, expectedFrames int) mediaTestPhase {
+func phaseIntegrityCommittedOnly(endpoint, token, deviceID string, expectedFrames int) testPhase {
 	return phaseIntegrityWithOpts(endpoint, token, deviceID, expectedFrames, false)
 }
 
-func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int, _ bool) mediaTestPhase {
+func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int, _ bool) testPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
@@ -1192,7 +1172,7 @@ func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: "integrity", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "integrity", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 
@@ -1267,7 +1247,7 @@ func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int
 	}
 
 	if len(problems) > 0 {
-		return mediaTestPhase{
+		return testPhase{
 			Name: "integrity", Status: "fail", Duration: ms(t0),
 			Error: strings.Join(problems, "; "),
 		}
@@ -1277,13 +1257,13 @@ func phaseIntegrityWithOpts(endpoint, token, deviceID string, expectedFrames int
 	if dupeSeqs > 0 {
 		detail += fmt.Sprintf(" (%d overlapping chunk_seqs across sessions)", dupeSeqs)
 	}
-	return mediaTestPhase{
+	return testPhase{
 		Name: "integrity", Status: "pass", Duration: ms(t0),
 		Detail: detail,
 	}
 }
 
-func phaseSession(c *client, deviceSerial, programID string) (string, string, mediaTestPhase) {
+func phaseSession(c *client, deviceSerial, programID string) (string, string, testPhase) {
 	t0 := time.Now()
 
 	body := map[string]any{"service": "media"}
@@ -1296,7 +1276,7 @@ func phaseSession(c *client, deviceSerial, programID string) (string, string, me
 
 	data, err := c.post("/services/sessions", body)
 	if err != nil {
-		return "", "", mediaTestPhase{
+		return "", "", testPhase{
 			Name: "session", Status: "fail", Duration: ms(t0),
 			Error: err.Error(),
 		}
@@ -1304,7 +1284,7 @@ func phaseSession(c *client, deviceSerial, programID string) (string, string, me
 
 	var resp map[string]any
 	if err := json.Unmarshal(data, &resp); err != nil {
-		return "", "", mediaTestPhase{
+		return "", "", testPhase{
 			Name: "session", Status: "fail", Duration: ms(t0),
 			Error: "invalid session response",
 		}
@@ -1312,7 +1292,7 @@ func phaseSession(c *client, deviceSerial, programID string) (string, string, me
 
 	token, _ := resp["session_token"].(string)
 	if token == "" {
-		return "", "", mediaTestPhase{
+		return "", "", testPhase{
 			Name: "session", Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("no session_token in response: %s", string(data)),
 		}
@@ -1323,7 +1303,7 @@ func phaseSession(c *client, deviceSerial, programID string) (string, string, me
 		endpoint = c.sdk.BaseURL()
 	}
 
-	return token, endpoint, mediaTestPhase{
+	return token, endpoint, testPhase{
 		Name: "session", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("endpoint=%s", endpoint),
 	}
@@ -1331,7 +1311,7 @@ func phaseSession(c *client, deviceSerial, programID string) (string, string, me
 
 // phaseRecord connects via WebSocket, sends frames, verifies acks.
 // seqStart is the first chunk_seq (allows multiple record phases with continuous numbering).
-func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames int) mediaTestPhase {
+func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames int) testPhase {
 	t0 := time.Now()
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
@@ -1344,7 +1324,7 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 
 	conn, _, err := dialer.Dial(wsURL, headers)
 	if err != nil {
-		return mediaTestPhase{
+		return testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("ws connect: %v", err),
 		}
@@ -1358,7 +1338,7 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 		"safe_seq": seqStart - 1,
 	}
 	if err := conn.WriteJSON(hello); err != nil {
-		return mediaTestPhase{
+		return testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("hello: %v", err),
 		}
@@ -1366,14 +1346,14 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 
 	var resume map[string]any
 	if err := conn.ReadJSON(&resume); err != nil {
-		return mediaTestPhase{
+		return testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("resume: %v", err),
 		}
 	}
 
 	if errMsg, ok := resume["error"].(string); ok {
-		return mediaTestPhase{
+		return testPhase{
 			Name: name, Status: "fail", Duration: ms(t0),
 			Error: fmt.Sprintf("server: %s", errMsg),
 		}
@@ -1390,7 +1370,7 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 		seq := seqStart + uint64(i)
 		frame := buildTestFrame(seq, now+int64(i*20), 16000, 1, 20, uint32(seq), audioData)
 		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
-			return mediaTestPhase{
+			return testPhase{
 				Name: name, Status: "fail", Duration: ms(t0),
 				Error: fmt.Sprintf("write frame %d: %v", seq, err),
 			}
@@ -1399,7 +1379,7 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 		for {
 			var ack map[string]any
 			if err := conn.ReadJSON(&ack); err != nil {
-				return mediaTestPhase{
+				return testPhase{
 					Name: name, Status: "fail", Duration: ms(t0),
 					Error: fmt.Sprintf("read ack %d: %v", seq, err),
 				}
@@ -1409,7 +1389,7 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 				continue
 			}
 			if ackType != "soft_ack" {
-				return mediaTestPhase{
+				return testPhase{
 					Name: name, Status: "fail", Duration: ms(t0),
 					Error: fmt.Sprintf("frame %d: expected soft_ack, got %s", seq, ackType),
 				}
@@ -1422,14 +1402,14 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 	conn.WriteMessage(websocket.CloseMessage,
 		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: name, Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d/%d acked (seq %d–%d)", acked, frames, seqStart, seqStart+uint64(frames)-1),
 	}
 }
 
 // phaseOfflineSync simulates offline file upload — generates a WAV and uploads via /upload.
-func phaseOfflineSync(endpoint, token, deviceID string, seqStart uint64, frames int) mediaTestPhase {
+func phaseOfflineSync(endpoint, token, deviceID string, seqStart uint64, frames int) testPhase {
 	t0 := time.Now()
 
 	durMs := int64(frames) * 20
@@ -1440,7 +1420,7 @@ func phaseOfflineSync(endpoint, token, deviceID string, seqStart uint64, frames 
 	w := multipart.NewWriter(&body)
 	part, err := w.CreateFormFile("file", "offline-recording.wav")
 	if err != nil {
-		return mediaTestPhase{Name: "offline", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "offline", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	part.Write(wav)
 	w.WriteField("recorded_at", strconv.FormatInt(recordedAt, 10))
@@ -1453,26 +1433,26 @@ func phaseOfflineSync(endpoint, token, deviceID string, seqStart uint64, frames 
 
 	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: "offline", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("upload: %v", err)}
+		return testPhase{Name: "offline", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("upload: %v", err)}
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != 200 {
-		return mediaTestPhase{Name: "offline", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("upload: HTTP %d — %s", resp.StatusCode, string(respBody))}
+		return testPhase{Name: "offline", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("upload: HTTP %d — %s", resp.StatusCode, string(respBody))}
 	}
 
 	var result map[string]any
 	json.Unmarshal(respBody, &result)
 	entries := int(result["entries"].(float64))
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "offline", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d entries uploaded (%dms WAV)", entries, durMs),
 	}
 }
 
-func phaseRetrieve(endpoint, token, deviceID string, expectedFrames int) mediaTestPhase {
+func phaseRetrieve(endpoint, token, deviceID string, expectedFrames int) testPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
@@ -1509,7 +1489,7 @@ func phaseRetrieve(endpoint, token, deviceID string, expectedFrames int) mediaTe
 		if e, ok := data["entries"].([]any); ok {
 			entryCount = len(e)
 			if entryCount >= expectedFrames {
-				return mediaTestPhase{
+				return testPhase{
 					Name: "retrieve", Status: "pass", Duration: ms(t0),
 					Detail: fmt.Sprintf("%d entries in %d polls", entryCount, attempt),
 				}
@@ -1524,13 +1504,13 @@ func phaseRetrieve(endpoint, token, deviceID string, expectedFrames int) mediaTe
 		time.Sleep(interval)
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "retrieve", Status: "fail", Duration: ms(t0),
 		Error: fmt.Sprintf("expected %d entries, got %d after %d polls", expectedFrames, entryCount, attempt),
 	}
 }
 
-func phaseStatus(endpoint, token, deviceID string, expectedWatermark int) mediaTestPhase {
+func phaseStatus(endpoint, token, deviceID string, expectedWatermark int) testPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	url := fmt.Sprintf("%s/v1/vault/status/%s", endpoint, deviceID)
@@ -1545,7 +1525,7 @@ func phaseStatus(endpoint, token, deviceID string, expectedWatermark int) mediaT
 
 		resp, err := httpClient.Do(req)
 		if err != nil {
-			return mediaTestPhase{
+			return testPhase{
 				Name: "status", Status: "fail", Duration: ms(t0),
 				Error: fmt.Sprintf("status: %v", err),
 			}
@@ -1554,7 +1534,7 @@ func phaseStatus(endpoint, token, deviceID string, expectedWatermark int) mediaT
 		resp.Body.Close()
 
 		if resp.StatusCode != 200 {
-			return mediaTestPhase{
+			return testPhase{
 				Name: "status", Status: "fail", Duration: ms(t0),
 				Error: fmt.Sprintf("status: HTTP %d", resp.StatusCode),
 			}
@@ -1562,7 +1542,7 @@ func phaseStatus(endpoint, token, deviceID string, expectedWatermark int) mediaT
 
 		var status map[string]any
 		if err := json.Unmarshal(body, &status); err != nil {
-			return mediaTestPhase{
+			return testPhase{
 				Name: "status", Status: "fail", Duration: ms(t0),
 				Error: "invalid status response",
 			}
@@ -1570,99 +1550,17 @@ func phaseStatus(endpoint, token, deviceID string, expectedWatermark int) mediaT
 
 		lastWM = int(status["watermark"].(float64))
 		if lastWM >= expectedWatermark {
-			return mediaTestPhase{
+			return testPhase{
 				Name: "status", Status: "pass", Duration: ms(t0),
 				Detail: fmt.Sprintf("watermark=%d (poll %d)", lastWM, attempt+1),
 			}
 		}
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "status", Status: "fail", Duration: ms(t0),
 		Error: fmt.Sprintf("watermark=%d, expected >=%d after 10 polls", lastWM, expectedWatermark),
 	}
-}
-
-func finishTest(c *client, result *mediaTestReport, start time.Time) error {
-	result.Duration = float64(time.Since(start).Milliseconds())
-	for _, ph := range result.Phases {
-		result.Total++
-		if ph.Status == "pass" {
-			result.Passed++
-		} else if ph.Status == "fail" {
-			result.Failed++
-		}
-	}
-
-	if result.Endpoint != "" && result.DeviceID != "" {
-		platformURL := result.Endpoint
-		if c != nil {
-			platformURL = c.sdk.BaseURL()
-		}
-		if strings.Contains(platformURL, "media.") {
-			platformURL = strings.Replace(platformURL, "media.", "platform.", 1)
-		}
-		result.Links = map[string]string{
-			"portal":   fmt.Sprintf("%s/#services/media/%s", platformURL, result.DeviceID),
-			"status":   fmt.Sprintf("%s/v1/vault/status/%s", result.Endpoint, result.DeviceID),
-			"entries":  fmt.Sprintf("%s/v1/vault/%s/entries?limit=100", result.Endpoint, result.DeviceID),
-			"segments": fmt.Sprintf("%s/v1/vault/%s/segments", result.Endpoint, result.DeviceID),
-			"hls":      fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", result.Endpoint, result.DeviceID),
-		}
-	}
-
-	if c == nil {
-		return nil
-	}
-
-	if c.jsonOutput {
-		out, _ := json.MarshalIndent(result, "", "  ")
-		fmt.Println(string(out))
-	} else {
-		fmt.Println()
-		if result.Failed == 0 {
-			fmt.Printf("  %d/%d passed (%.1fs) — device: %s\n", result.Passed, result.Total, result.Duration/1000, result.DeviceID)
-		} else {
-			fmt.Printf("  %d/%d passed, %d failed (%.1fs)\n", result.Passed, result.Total, result.Failed, result.Duration/1000)
-		}
-		if result.Links != nil {
-			fmt.Println()
-			fmt.Printf("  portal:   %s\n", result.Links["portal"])
-			fmt.Printf("  entries:  %s\n", result.Links["entries"])
-			fmt.Printf("  hls:      %s\n", result.Links["hls"])
-		}
-		fmt.Println()
-	}
-
-	if result.Failed > 0 {
-		return fmt.Errorf("%d test(s) failed", result.Failed)
-	}
-	return nil
-}
-
-func printPhase(c *client, ph mediaTestPhase, verbose bool) {
-	if c == nil || c.jsonOutput {
-		return
-	}
-
-	status := "PASS"
-	if ph.Status == "fail" {
-		status = "FAIL"
-	} else if ph.Status == "skip" {
-		status = "SKIP"
-	}
-
-	line := fmt.Sprintf("  %-12s %s  (%.0fms)", ph.Name, status, ph.Duration)
-	if ph.Status == "fail" && ph.Error != "" {
-		line += "  " + ph.Error
-	} else if ph.Detail != "" && verbose {
-		line += "  " + ph.Detail
-	}
-	fmt.Println(line)
-}
-
-func ms(t time.Time) float64 {
-	return float64(time.Since(t).Milliseconds())
 }
 
 func parseJSONUint64(v any) uint64 {
@@ -1703,7 +1601,7 @@ func buildTestFrame(chunkSeq uint64, rootAt int64, sampleRate uint16, channels u
 //
 //	Upload WAV-1 (3s, t=0–3s) → Upload WAV-2 (3s, t=2–5s, overlaps 1s)
 //	→ Verify entries: 0–2s from WAV-1, 2–5s from WAV-2 (newer wins in overlap)
-func runFileUploadScenario(c *client, result *mediaTestReport, endpoint, token, deviceID string, verbose bool, start time.Time) error {
+func runFileUploadScenario(c *client, result *testReport, endpoint, token, deviceID string, verbose bool, start time.Time) error {
 	baseTime := int64(1700300000000)
 
 	// Phase 1: upload WAV-1 (3s at t=0)
@@ -1732,7 +1630,7 @@ func runFileUploadScenario(c *client, result *mediaTestReport, endpoint, token, 
 	return finishTest(c, result, start)
 }
 
-func phaseFileUpload(name, endpoint, token, deviceID string, recordedAt int64, dur time.Duration) mediaTestPhase {
+func phaseFileUpload(name, endpoint, token, deviceID string, recordedAt int64, dur time.Duration) testPhase {
 	t0 := time.Now()
 
 	wav := generateWAV(dur)
@@ -1741,7 +1639,7 @@ func phaseFileUpload(name, endpoint, token, deviceID string, recordedAt int64, d
 	w := multipart.NewWriter(&body)
 	part, err := w.CreateFormFile("file", "recording.wav")
 	if err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	part.Write(wav)
 	w.WriteField("recorded_at", strconv.FormatInt(recordedAt, 10))
@@ -1754,13 +1652,13 @@ func phaseFileUpload(name, endpoint, token, deviceID string, recordedAt int64, d
 
 	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != 200 {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(respBody))}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(respBody))}
 	}
 
 	var result map[string]any
@@ -1768,14 +1666,14 @@ func phaseFileUpload(name, endpoint, token, deviceID string, recordedAt int64, d
 	entries := int(result["entries"].(float64))
 	durMs := int(result["duration_ms"].(float64))
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: name, Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d entries, %dms", entries, durMs),
 	}
 }
 
 // phaseFileUploadVerify checks that entries are deduped correctly after two overlapping uploads.
-func phaseFileUploadVerify(endpoint, token, deviceID string, from, to int64, expectedTotal int, overlapFrom, overlapTo int64) mediaTestPhase {
+func phaseFileUploadVerify(endpoint, token, deviceID string, from, to int64, expectedTotal int, overlapFrom, overlapTo int64) testPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
@@ -1833,7 +1731,7 @@ func phaseFileUploadVerify(endpoint, token, deviceID string, from, to int64, exp
 		if audio >= expectedTotal-25 && audio <= expectedTotal+25 {
 			expectedOverlap := int((overlapTo - overlapFrom) / 20) // 50 per second
 			if overlapCount >= expectedOverlap-10 && overlapCount <= expectedOverlap+10 {
-				return mediaTestPhase{
+				return testPhase{
 					Name: "verify-dedup", Status: "pass", Duration: ms(t0),
 					Detail: fmt.Sprintf("%d audio entries, %d in overlap zone (dedup OK, %d polls)", audio, overlapCount, attempt),
 				}
@@ -1847,7 +1745,7 @@ func phaseFileUploadVerify(endpoint, token, deviceID string, from, to int64, exp
 	}
 
 	expectedOverlap := int((overlapTo - overlapFrom) / 20)
-	return mediaTestPhase{
+	return testPhase{
 		Name: "verify-dedup", Status: "fail", Duration: ms(t0),
 		Error: fmt.Sprintf("expected ~%d audio entries (got %d), ~%d overlap (got %d) after %d polls", expectedTotal, lastCount, expectedOverlap, lastOverlap, attempt),
 	}
@@ -1909,7 +1807,7 @@ func sinApprox(x float64) float64 {
 func runLongScenario(c *client, scenario, session, serviceKey, endpointOverride, deviceSerial, programID string, durationSec int, verbose bool) error {
 	deviceID := fmt.Sprintf("test-%d", time.Now().Unix())
 	start := time.Now()
-	result := mediaTestReport{DeviceID: deviceID, Scenario: scenario}
+	result := testReport{DeviceID: deviceID, Scenario: scenario}
 	dur := time.Duration(durationSec) * time.Second
 
 	if !c.jsonOutput {
@@ -1919,7 +1817,7 @@ func runLongScenario(c *client, scenario, session, serviceKey, endpointOverride,
 	// For long scenarios, prefer service key (device-agnostic) over session token
 	var authToken, mediaEndpoint string
 	var authHeader string // "Bearer" or "X-Service-Key"
-	var ph mediaTestPhase
+	var ph testPhase
 
 	if serviceKey != "" {
 		authToken = serviceKey
@@ -1929,7 +1827,7 @@ func runLongScenario(c *client, scenario, session, serviceKey, endpointOverride,
 		} else {
 			mediaEndpoint = c.sdk.BaseURL()
 		}
-		ph = mediaTestPhase{Name: "auth", Status: "pass", Duration: 0, Detail: fmt.Sprintf("service-key, endpoint=%s", mediaEndpoint)}
+		ph = testPhase{Name: "auth", Status: "pass", Duration: 0, Detail: fmt.Sprintf("service-key, endpoint=%s", mediaEndpoint)}
 	} else if session != "" {
 		authToken = session
 		authHeader = "Bearer"
@@ -1938,7 +1836,7 @@ func runLongScenario(c *client, scenario, session, serviceKey, endpointOverride,
 		} else {
 			mediaEndpoint = c.sdk.BaseURL()
 		}
-		ph = mediaTestPhase{Name: "auth", Status: "pass", Duration: 0, Detail: fmt.Sprintf("session, endpoint=%s", mediaEndpoint)}
+		ph = testPhase{Name: "auth", Status: "pass", Duration: 0, Detail: fmt.Sprintf("session, endpoint=%s", mediaEndpoint)}
 	} else {
 		var sessToken string
 		sessToken, mediaEndpoint, ph = phaseSession(c, deviceSerial, programID)
@@ -1990,7 +1888,7 @@ func (a mediaTestAuth) SetHeader(req *http.Request) {
 	}
 }
 
-func runShareScenario(c *client, result *mediaTestReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+func runShareScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
 	ph := phaseGenerateAndUpload("generate-audio", endpoint, auth, deviceID, dur, "audio")
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
@@ -2024,7 +1922,7 @@ func runShareScenario(c *client, result *mediaTestReport, endpoint string, auth 
 	return finishTest(c, result, start)
 }
 
-func phaseGenerateAndUpload(name, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, mediaType string) mediaTestPhase {
+func phaseGenerateAndUpload(name, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, mediaType string) testPhase {
 	t0 := time.Now()
 
 	var content []byte
@@ -2039,14 +1937,14 @@ func phaseGenerateAndUpload(name, endpoint string, auth mediaTestAuth, deviceID 
 		filename = "test-audio.wav"
 	}
 	if err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
 	part, err := w.CreateFormFile("file", filename)
 	if err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	part.Write(content)
 	w.WriteField("recorded_at", strconv.FormatInt(time.Now().Add(-dur).UnixMilli(), 10))
@@ -2060,13 +1958,13 @@ func phaseGenerateAndUpload(name, endpoint string, auth mediaTestAuth, deviceID 
 	uploadTimeout := dur + 120*time.Second
 	resp, err := (&http.Client{Timeout: uploadTimeout}).Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != 200 {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(respBody))}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(respBody))}
 	}
 
 	var result map[string]any
@@ -2081,7 +1979,7 @@ func phaseGenerateAndUpload(name, endpoint string, auth mediaTestAuth, deviceID 
 	}
 	sizeStr := formatBytes(int64(len(content)))
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: name, Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%s %s → %d entries, %dms, uploaded in %s", sizeStr, mediaType, entries, durMs, time.Since(t0).Round(time.Millisecond)),
 	}
@@ -2130,7 +2028,7 @@ func generateVideoFFmpeg(dur time.Duration) ([]byte, error) {
 	return data, nil
 }
 
-func phaseHLSVerify(endpoint string, auth mediaTestAuth, deviceID string, expectedDur time.Duration) mediaTestPhase {
+func phaseHLSVerify(endpoint string, auth mediaTestAuth, deviceID string, expectedDur time.Duration) testPhase {
 	t0 := time.Now()
 	url := fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
@@ -2138,19 +2036,19 @@ func phaseHLSVerify(endpoint string, auth mediaTestAuth, deviceID string, expect
 
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != 200 {
-		return mediaTestPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
+		return testPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
 	}
 
 	playlist := string(body)
 	segCount := strings.Count(playlist, "#EXTINF:")
 	if segCount == 0 {
-		return mediaTestPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: "no segments in playlist"}
+		return testPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: "no segments in playlist"}
 	}
 
 	expectedSegs := int(expectedDur.Seconds() / 10) // ~10s per HLS segment
@@ -2158,13 +2056,13 @@ func phaseHLSVerify(endpoint string, auth mediaTestAuth, deviceID string, expect
 		expectedSegs = 1
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "hls", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d segments in playlist (expected ~%d)", segCount, expectedSegs),
 	}
 }
 
-func phaseCreateShare(endpoint string, auth mediaTestAuth, deviceID string) (string, mediaTestPhase) {
+func phaseCreateShare(endpoint string, auth mediaTestAuth, deviceID string) (string, testPhase) {
 	t0 := time.Now()
 	url := fmt.Sprintf("%s/v1/vault/%s/shares", endpoint, deviceID)
 	payload := `{"scope":"live","permissions":["listen","view"]}`
@@ -2174,68 +2072,68 @@ func phaseCreateShare(endpoint string, auth mediaTestAuth, deviceID string) (str
 
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
-		return "", mediaTestPhase{Name: "create-share", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return "", testPhase{Name: "create-share", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != 200 && resp.StatusCode != 201 {
-		return "", mediaTestPhase{Name: "create-share", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
+		return "", testPhase{Name: "create-share", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
 	}
 
 	var result map[string]any
 	json.Unmarshal(body, &result)
 	shareToken, _ := result["token"].(string)
 	if shareToken == "" {
-		return "", mediaTestPhase{Name: "create-share", Status: "fail", Duration: ms(t0), Error: "no token in response"}
+		return "", testPhase{Name: "create-share", Status: "fail", Duration: ms(t0), Error: "no token in response"}
 	}
 
-	return shareToken, mediaTestPhase{
+	return shareToken, testPhase{
 		Name: "create-share", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("token=%s…", shareToken[:20]),
 	}
 }
 
-func phaseSharePageVerify(endpoint, shareToken string) mediaTestPhase {
+func phaseSharePageVerify(endpoint, shareToken string) testPhase {
 	t0 := time.Now()
 	url := fmt.Sprintf("%s/share/%s", endpoint, shareToken)
 
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(url)
 	if err != nil {
-		return mediaTestPhase{Name: "share-page", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "share-page", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != 200 {
-		return mediaTestPhase{Name: "share-page", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
+		return testPhase{Name: "share-page", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
 
 	page := string(body)
 	hasAudio := strings.Contains(page, "<audio") || strings.Contains(page, "listen/")
 	if !hasAudio {
-		return mediaTestPhase{Name: "share-page", Status: "fail", Duration: ms(t0), Error: "share page missing audio player"}
+		return testPhase{Name: "share-page", Status: "fail", Duration: ms(t0), Error: "share page missing audio player"}
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "share-page", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%s page with audio player", formatBytes(int64(len(body)))),
 	}
 }
 
-func phaseShareListenVerify(endpoint, shareToken string, expectedDur time.Duration) mediaTestPhase {
+func phaseShareListenVerify(endpoint, shareToken string, expectedDur time.Duration) testPhase {
 	t0 := time.Now()
 	url := fmt.Sprintf("%s/share/%s/listen/mp3", endpoint, shareToken)
 
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Get(url)
 	if err != nil {
-		return mediaTestPhase{Name: "share-listen", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "share-listen", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
 		body, _ := io.ReadAll(resp.Body)
-		return mediaTestPhase{Name: "share-listen", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
+		return testPhase{Name: "share-listen", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
 	}
 
 	buf := make([]byte, 64*1024)
@@ -2250,16 +2148,16 @@ func phaseShareListenVerify(endpoint, shareToken string, expectedDur time.Durati
 	}
 
 	if total < 100 {
-		return mediaTestPhase{Name: "share-listen", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("only %d bytes received", total)}
+		return testPhase{Name: "share-listen", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("only %d bytes received", total)}
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "share-listen", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%s streamed via share link in 5s", formatBytes(int64(total))),
 	}
 }
 
-func phaseShareHLSVerify(endpoint string, auth mediaTestAuth, deviceID, shareToken string) mediaTestPhase {
+func phaseShareHLSVerify(endpoint string, auth mediaTestAuth, deviceID, shareToken string) testPhase {
 	t0 := time.Now()
 
 	// Fetch playlist from main API to get segment ranges
@@ -2268,7 +2166,7 @@ func phaseShareHLSVerify(endpoint string, auth mediaTestAuth, deviceID, shareTok
 	auth.SetHeader(req)
 	pResp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist fetch: %v", err)}
+		return testPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist fetch: %v", err)}
 	}
 	pBody, _ := io.ReadAll(pResp.Body)
 	pResp.Body.Close()
@@ -2286,33 +2184,33 @@ func phaseShareHLSVerify(endpoint string, auth mediaTestAuth, deviceID, shareTok
 		}
 	}
 	if segRange == "" {
-		return mediaTestPhase{Name: "share-hls", Status: "pass", Duration: ms(t0), Detail: "skipped — no segments in playlist to test"}
+		return testPhase{Name: "share-hls", Status: "pass", Duration: ms(t0), Detail: "skipped — no segments in playlist to test"}
 	}
 
 	// Fetch segment via share
 	url := fmt.Sprintf("%s/share/%s/hls/seg/%s.m4s", endpoint, shareToken, segRange)
 	resp, err := (&http.Client{Timeout: 60 * time.Second}).Get(url)
 	if err != nil {
-		return mediaTestPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != 200 {
-		return mediaTestPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body[:min(200, len(body))]))}
+		return testPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body[:min(200, len(body))]))}
 	}
 
 	if len(body) < 100 {
-		return mediaTestPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("segment too small: %d bytes", len(body))}
+		return testPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("segment too small: %d bytes", len(body))}
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "share-hls", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%s fMP4 segment via share", formatBytes(int64(len(body)))),
 	}
 }
 
-func phaseRevokeShare(endpoint string, auth mediaTestAuth, deviceID, shareToken string) mediaTestPhase {
+func phaseRevokeShare(endpoint string, auth mediaTestAuth, deviceID, shareToken string) testPhase {
 	t0 := time.Now()
 
 	url := fmt.Sprintf("%s/v1/vault/%s/shares", endpoint, deviceID)
@@ -2321,7 +2219,7 @@ func phaseRevokeShare(endpoint string, auth mediaTestAuth, deviceID, shareToken 
 
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: "revoke-share", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "revoke-share", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -2338,7 +2236,7 @@ func phaseRevokeShare(endpoint string, auth mediaTestAuth, deviceID, shareToken 
 	}
 
 	if shareID == "" {
-		return mediaTestPhase{Name: "revoke-share", Status: "pass", Duration: ms(t0), Detail: "share not found (may already be cleaned up)"}
+		return testPhase{Name: "revoke-share", Status: "pass", Duration: ms(t0), Detail: "share not found (may already be cleaned up)"}
 	}
 
 	delURL := fmt.Sprintf("%s/v1/vault/%s/shares/%s", endpoint, deviceID, shareID)
@@ -2347,11 +2245,11 @@ func phaseRevokeShare(endpoint string, auth mediaTestAuth, deviceID, shareToken 
 
 	delResp, err := (&http.Client{Timeout: 10 * time.Second}).Do(delReq)
 	if err != nil {
-		return mediaTestPhase{Name: "revoke-share", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "revoke-share", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	delResp.Body.Close()
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "revoke-share", Status: "pass", Duration: ms(t0),
 		Detail: "share revoked",
 	}
@@ -2370,7 +2268,7 @@ func formatBytes(b int64) string {
 
 // --- ws-share: simulate user streaming video via WS, then sharing link ---
 
-func runWSShareScenario(c *client, result *mediaTestReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+func runWSShareScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
 	// Platform URL for share pages (share is served by the platform portal, not media engine)
 	platformURL := c.sdk.BaseURL()
 
@@ -2444,7 +2342,7 @@ func runWSShareScenario(c *client, result *mediaTestReport, endpoint string, aut
 
 // --- ll-hls: simulate live low-latency HLS — share page opened before/during WS stream ---
 
-func runLLHLSScenario(c *client, result *mediaTestReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+func runLLHLSScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
 	platformURL := c.sdk.BaseURL()
 
 	// Phase 1: Create share BEFORE any data exists
@@ -2470,7 +2368,7 @@ func runLLHLSScenario(c *client, result *mediaTestReport, endpoint string, auth 
 
 	// Phase 4: Start WS streaming (audio + video) in background at REAL-TIME pace
 	wsDone := make(chan struct{})
-	var wsAudioPh, wsVideoPh mediaTestPhase
+	var wsAudioPh, wsVideoPh testPhase
 	go func() {
 		wsAudioPh = phaseWSStreamRealtime(endpoint, auth, deviceID, 0, audioData, 20, 0, 2, dur)
 		wsDone <- struct{}{}
@@ -2533,7 +2431,7 @@ func runLLHLSScenario(c *client, result *mediaTestReport, endpoint string, auth 
 	return finishTest(c, result, start)
 }
 
-func phaseLLPlaylistLive(platformURL, token string, expectParts bool) mediaTestPhase {
+func phaseLLPlaylistLive(platformURL, token string, expectParts bool) testPhase {
 	t0 := time.Now()
 	name := "ll-playlist-live"
 	if expectParts {
@@ -2544,24 +2442,24 @@ func phaseLLPlaylistLive(platformURL, token string, expectParts bool) mediaTestP
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(url)
 	if err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch: %v", err)}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch: %v", err)}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	playlist := string(body)
 
 	if resp.StatusCode != 200 {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
 
 	if strings.Contains(playlist, "#EXT-X-ENDLIST") {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: "playlist has ENDLIST (not live)"}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: "playlist has ENDLIST (not live)"}
 	}
 
 	detail := fmt.Sprintf("live playlist, no ENDLIST (%d bytes)", len(body))
 	if expectParts {
 		if !strings.Contains(playlist, "#EXT-X-PART") {
-			return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: "no EXT-X-PART tags (LL-HLS not active)"}
+			return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: "no EXT-X-PART tags (LL-HLS not active)"}
 		}
 		partCount := strings.Count(playlist, "#EXT-X-PART:")
 		detail = fmt.Sprintf("%d LL-HLS partials in live playlist", partCount)
@@ -2570,10 +2468,10 @@ func phaseLLPlaylistLive(platformURL, token string, expectParts bool) mediaTestP
 		}
 	}
 
-	return mediaTestPhase{Name: name, Status: "pass", Duration: ms(t0), Detail: detail}
+	return testPhase{Name: name, Status: "pass", Duration: ms(t0), Detail: detail}
 }
 
-func phaseLLPartFetch(platformURL, token string) mediaTestPhase {
+func phaseLLPartFetch(platformURL, token string) testPhase {
 	t0 := time.Now()
 
 	// First get the playlist to find a partial URL
@@ -2581,7 +2479,7 @@ func phaseLLPartFetch(platformURL, token string) mediaTestPhase {
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(url)
 	if err != nil {
-		return mediaTestPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist: %v", err)}
+		return testPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist: %v", err)}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
@@ -2601,72 +2499,72 @@ func phaseLLPartFetch(platformURL, token string) mediaTestPhase {
 		}
 	}
 	if partURI == "" {
-		return mediaTestPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: "no partial URI found in playlist"}
+		return testPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: "no partial URI found in playlist"}
 	}
 
 	partURL := fmt.Sprintf("%s%s", platformURL, partURI)
 	resp2, err := client.Get(partURL)
 	if err != nil {
-		return mediaTestPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch part: %v", err)}
+		return testPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch part: %v", err)}
 	}
 	defer resp2.Body.Close()
 	partData, _ := io.ReadAll(resp2.Body)
 
 	if resp2.StatusCode != 200 {
-		return mediaTestPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d for %s", resp2.StatusCode, partURI)}
+		return testPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d for %s", resp2.StatusCode, partURI)}
 	}
 	if len(partData) < 100 {
-		return mediaTestPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("partial too small: %d bytes", len(partData))}
+		return testPhase{Name: "ll-part-fetch", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("partial too small: %d bytes", len(partData))}
 	}
 
-	return mediaTestPhase{Name: "ll-part-fetch", Status: "pass", Duration: ms(t0),
+	return testPhase{Name: "ll-part-fetch", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%.1fKB fMP4 partial from %s", float64(len(partData))/1024, partURI)}
 }
 
-func phaseLLSharePage(platformURL, token string) mediaTestPhase {
+func phaseLLSharePage(platformURL, token string) testPhase {
 	t0 := time.Now()
 	url := fmt.Sprintf("%s/share/%s", platformURL, token)
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(url)
 	if err != nil {
-		return mediaTestPhase{Name: "ll-share-page", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch: %v", err)}
+		return testPhase{Name: "ll-share-page", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch: %v", err)}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	page := string(body)
 
 	if !strings.Contains(page, "live-badge") {
-		return mediaTestPhase{Name: "ll-share-page", Status: "fail", Duration: ms(t0), Error: "no LIVE badge in page"}
+		return testPhase{Name: "ll-share-page", Status: "fail", Duration: ms(t0), Error: "no LIVE badge in page"}
 	}
 	if !strings.Contains(page, "lowLatencyMode") {
-		return mediaTestPhase{Name: "ll-share-page", Status: "fail", Duration: ms(t0), Error: "no lowLatencyMode in HLS.js config"}
+		return testPhase{Name: "ll-share-page", Status: "fail", Duration: ms(t0), Error: "no lowLatencyMode in HLS.js config"}
 	}
 
-	return mediaTestPhase{Name: "ll-share-page", Status: "pass", Duration: ms(t0),
+	return testPhase{Name: "ll-share-page", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%.1fKB page with LIVE badge + LL-HLS player", float64(len(body))/1024)}
 }
 
-func phaseLLPlaylistEnded(platformURL, token string) mediaTestPhase {
+func phaseLLPlaylistEnded(platformURL, token string) testPhase {
 	t0 := time.Now()
 	url := fmt.Sprintf("%s/share/%s/playlist.m3u8?source=lane10", platformURL, token)
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(url)
 	if err != nil {
-		return mediaTestPhase{Name: "ll-playlist-ended", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch: %v", err)}
+		return testPhase{Name: "ll-playlist-ended", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("fetch: %v", err)}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	playlist := string(body)
 
 	if !strings.Contains(playlist, "#EXT-X-ENDLIST") {
-		return mediaTestPhase{Name: "ll-playlist-ended", Status: "fail", Duration: ms(t0), Error: "playlist still live after WS closed"}
+		return testPhase{Name: "ll-playlist-ended", Status: "fail", Duration: ms(t0), Error: "playlist still live after WS closed"}
 	}
 	segCount := strings.Count(playlist, "#EXTINF:")
-	return mediaTestPhase{Name: "ll-playlist-ended", Status: "pass", Duration: ms(t0),
+	return testPhase{Name: "ll-playlist-ended", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("playlist ended with %d segments", segCount)}
 }
 
-func phaseGenerateAV(dur time.Duration) ([]byte, []byte, mediaTestPhase) {
+func phaseGenerateAV(dur time.Duration) ([]byte, []byte, testPhase) {
 	t0 := time.Now()
 	secs := fmt.Sprintf("%.1f", dur.Seconds())
 
@@ -2681,7 +2579,7 @@ func phaseGenerateAV(dur time.Duration) ([]byte, []byte, mediaTestPhase) {
 	audioCmd.Stdout = &audioOut
 	audioCmd.Stderr = &audioErr
 	if err := audioCmd.Run(); err != nil {
-		return nil, nil, mediaTestPhase{Name: "generate-av", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("audio: %v", err)}
+		return nil, nil, testPhase{Name: "generate-av", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("audio: %v", err)}
 	}
 
 	// Generate raw H.264 Annex B video with counting text
@@ -2697,21 +2595,21 @@ func phaseGenerateAV(dur time.Duration) ([]byte, []byte, mediaTestPhase) {
 	var videoErr bytes.Buffer
 	videoCmd.Stderr = &videoErr
 	if err := videoCmd.Run(); err != nil {
-		return nil, nil, mediaTestPhase{Name: "generate-av", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("video: %v: %s", err, videoErr.String())}
+		return nil, nil, testPhase{Name: "generate-av", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("video: %v: %s", err, videoErr.String())}
 	}
 	videoData, err := os.ReadFile(tmp)
 	os.Remove(tmp)
 	if err != nil {
-		return nil, nil, mediaTestPhase{Name: "generate-av", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("read video: %v", err)}
+		return nil, nil, testPhase{Name: "generate-av", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("read video: %v", err)}
 	}
 
-	return audioOut.Bytes(), videoData, mediaTestPhase{
+	return audioOut.Bytes(), videoData, testPhase{
 		Name: "generate-av", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("audio=%s PCM16, video=%s H.264 (%s)", formatBytes(int64(audioOut.Len())), formatBytes(int64(len(videoData))), dur),
 	}
 }
 
-func phaseWSStream(endpoint string, auth mediaTestAuth, deviceID string, lane int, data []byte, chunkMs int, mediaType uint8, codec uint8, dur time.Duration) mediaTestPhase {
+func phaseWSStream(endpoint string, auth mediaTestAuth, deviceID string, lane int, data []byte, chunkMs int, mediaType uint8, codec uint8, dur time.Duration) testPhase {
 	t0 := time.Now()
 	laneName := "audio"
 	if lane == 10 {
@@ -2733,7 +2631,7 @@ func phaseWSStream(endpoint string, auth mediaTestAuth, deviceID string, lane in
 
 	conn, _, err := dialer.Dial(wsURL, headers)
 	if err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("ws connect: %v", err)}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("ws connect: %v", err)}
 	}
 	defer conn.Close()
 
@@ -2742,15 +2640,15 @@ func phaseWSStream(endpoint string, auth mediaTestAuth, deviceID string, lane in
 		"lane": lane, "safe_seq": 0,
 	}
 	if err := conn.WriteJSON(hello); err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("hello: %v", err)}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("hello: %v", err)}
 	}
 
 	var resume map[string]any
 	if err := conn.ReadJSON(&resume); err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("resume: %v", err)}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("resume: %v", err)}
 	}
 	if errMsg, ok := resume["error"].(string); ok {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("server: %s", errMsg)}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("server: %s", errMsg)}
 	}
 
 	// Chunk the data into frames
@@ -2789,14 +2687,14 @@ func phaseWSStream(endpoint string, auth mediaTestAuth, deviceID string, lane in
 
 		frame := buildTestFrameV2(seq, rootAt, sampleRate, channels, uint16(chunkMs), uint32(seq), mediaType, codec, chunk)
 		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
-			return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("write frame %d: %v", seq, err)}
+			return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("write frame %d: %v", seq, err)}
 		}
 
 		// Read ack (soft_ack or durable_ack)
 		for {
 			var ack map[string]any
 			if err := conn.ReadJSON(&ack); err != nil {
-				return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("read ack %d: %v", seq, err)}
+				return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("read ack %d: %v", seq, err)}
 			}
 			ackType, _ := ack["type"].(string)
 			if ackType == "durable_ack" {
@@ -2807,14 +2705,14 @@ func phaseWSStream(endpoint string, auth mediaTestAuth, deviceID string, lane in
 		framesSent++
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: name, Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d %s frames streamed via WS (lane %d), %s data", framesSent, laneName, lane, formatBytes(int64(len(data)))),
 	}
 }
 
 // phaseWSStreamRealtime is like phaseWSStream but paces frames at real-time speed.
-func phaseWSStreamRealtime(endpoint string, auth mediaTestAuth, deviceID string, lane int, data []byte, chunkMs int, mediaType uint8, codec uint8, dur time.Duration) mediaTestPhase {
+func phaseWSStreamRealtime(endpoint string, auth mediaTestAuth, deviceID string, lane int, data []byte, chunkMs int, mediaType uint8, codec uint8, dur time.Duration) testPhase {
 	t0 := time.Now()
 	laneName := "audio"
 	if lane == 10 {
@@ -2836,20 +2734,20 @@ func phaseWSStreamRealtime(endpoint string, auth mediaTestAuth, deviceID string,
 
 	conn, _, err := dialer.Dial(wsURL, headers)
 	if err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("ws connect: %v", err)}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("ws connect: %v", err)}
 	}
 	defer conn.Close()
 
 	hello := map[string]any{"uid": "cli-test", "root_id": deviceID, "lane": lane, "safe_seq": 0}
 	if err := conn.WriteJSON(hello); err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("hello: %v", err)}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("hello: %v", err)}
 	}
 	var resume map[string]any
 	if err := conn.ReadJSON(&resume); err != nil {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("resume: %v", err)}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("resume: %v", err)}
 	}
 	if errMsg, ok := resume["error"].(string); ok {
-		return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("server: %s", errMsg)}
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("server: %s", errMsg)}
 	}
 
 	sampleRate := uint16(16000)
@@ -2891,7 +2789,7 @@ func phaseWSStreamRealtime(endpoint string, auth mediaTestAuth, deviceID string,
 		rootAt := now + int64(framesSent)*int64(chunkMs)
 		frame := buildTestFrameV2(seq, rootAt, sampleRate, channels, uint16(chunkMs), uint32(seq), mediaType, codec, chunk)
 		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
-			return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("write frame %d: %v", seq, err)}
+			return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("write frame %d: %v", seq, err)}
 		}
 
 		conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
@@ -2902,7 +2800,7 @@ func phaseWSStreamRealtime(endpoint string, auth mediaTestAuth, deviceID string,
 		framesSent++
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: name, Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d %s frames at real-time pace (lane %d), %s", framesSent, laneName, lane, formatBytes(int64(len(data)))),
 	}
@@ -2935,7 +2833,7 @@ func buildTestFrameV2Flags(chunkSeq uint64, rootAt int64, sampleRate uint16, cha
 	return buf
 }
 
-func phaseWaitForEntries(endpoint string, auth mediaTestAuth, deviceID string, timeout time.Duration) mediaTestPhase {
+func phaseWaitForEntries(endpoint string, auth mediaTestAuth, deviceID string, timeout time.Duration) testPhase {
 	t0 := time.Now()
 	deadline := time.Now().Add(timeout)
 	httpClient := &http.Client{Timeout: 10 * time.Second}
@@ -2965,7 +2863,7 @@ func phaseWaitForEntries(endpoint string, auth mediaTestAuth, deviceID string, t
 		}
 
 		if count > 0 {
-			return mediaTestPhase{
+			return testPhase{
 				Name: "wait-flush", Status: "pass", Duration: ms(t0),
 				Detail: fmt.Sprintf("%d entries flushed in %s", count, time.Since(t0).Round(time.Millisecond)),
 			}
@@ -2973,13 +2871,13 @@ func phaseWaitForEntries(endpoint string, auth mediaTestAuth, deviceID string, t
 		time.Sleep(2 * time.Second)
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "wait-flush", Status: "fail", Duration: ms(t0),
 		Error: fmt.Sprintf("no entries after %s", timeout),
 	}
 }
 
-func phaseCheckEntries(endpoint string, auth mediaTestAuth, deviceID string) mediaTestPhase {
+func phaseCheckEntries(endpoint string, auth mediaTestAuth, deviceID string) testPhase {
 	t0 := time.Now()
 	url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
@@ -2987,7 +2885,7 @@ func phaseCheckEntries(endpoint string, auth mediaTestAuth, deviceID string) med
 
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: "entries", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "entries", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
@@ -3004,17 +2902,17 @@ func phaseCheckEntries(endpoint string, auth mediaTestAuth, deviceID string) med
 	}
 
 	if count == 0 {
-		return mediaTestPhase{Name: "entries", Status: "fail", Duration: ms(t0), Error: "no entries found"}
+		return testPhase{Name: "entries", Status: "fail", Duration: ms(t0), Error: "no entries found"}
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "entries", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d entries", count),
 	}
 }
 
 // phaseRetrieveAuth is like phaseRetrieve but uses mediaTestAuth.
-func phaseRetrieveAuth(endpoint string, auth mediaTestAuth, deviceID string, expectedFrames int) mediaTestPhase {
+func phaseRetrieveAuth(endpoint string, auth mediaTestAuth, deviceID string, expectedFrames int) testPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	deadline := time.Now().Add(90 * time.Second)
@@ -3050,7 +2948,7 @@ func phaseRetrieveAuth(endpoint string, auth mediaTestAuth, deviceID string, exp
 		if e, ok := data["entries"].([]any); ok {
 			entryCount = len(e)
 			if entryCount >= expectedFrames {
-				return mediaTestPhase{
+				return testPhase{
 					Name: "retrieve", Status: "pass", Duration: ms(t0),
 					Detail: fmt.Sprintf("%d entries in %d polls", entryCount, attempt),
 				}
@@ -3065,14 +2963,14 @@ func phaseRetrieveAuth(endpoint string, auth mediaTestAuth, deviceID string, exp
 		time.Sleep(interval)
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "retrieve", Status: "fail", Duration: ms(t0),
 		Error: fmt.Sprintf("expected %d entries, got %d after %d polls", expectedFrames, entryCount, attempt),
 	}
 }
 
 // phaseIntegrityAuth is like phaseIntegrity but uses mediaTestAuth.
-func phaseIntegrityAuth(endpoint string, auth mediaTestAuth, deviceID string, expectedFrames int) mediaTestPhase {
+func phaseIntegrityAuth(endpoint string, auth mediaTestAuth, deviceID string, expectedFrames int) testPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
@@ -3082,7 +2980,7 @@ func phaseIntegrityAuth(endpoint string, auth mediaTestAuth, deviceID string, ex
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: "integrity", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "integrity", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 
@@ -3157,7 +3055,7 @@ func phaseIntegrityAuth(endpoint string, auth mediaTestAuth, deviceID string, ex
 	}
 
 	if len(problems) > 0 {
-		return mediaTestPhase{
+		return testPhase{
 			Name: "integrity", Status: "fail", Duration: ms(t0),
 			Error: strings.Join(problems, "; "),
 		}
@@ -3167,14 +3065,14 @@ func phaseIntegrityAuth(endpoint string, auth mediaTestAuth, deviceID string, ex
 	if dupeSeqs > 0 {
 		detail += fmt.Sprintf(" (%d overlapping chunk_seqs across sessions)", dupeSeqs)
 	}
-	return mediaTestPhase{
+	return testPhase{
 		Name: "integrity", Status: "pass", Duration: ms(t0),
 		Detail: detail,
 	}
 }
 
 // phaseWaitForEntriesV2 is like phaseWaitForEntries but uses mediaTestAuth.
-func phaseWaitForEntriesV2(endpoint string, auth mediaTestAuth, deviceID string, timeout time.Duration) mediaTestPhase {
+func phaseWaitForEntriesV2(endpoint string, auth mediaTestAuth, deviceID string, timeout time.Duration) testPhase {
 	t0 := time.Now()
 	deadline := time.Now().Add(timeout)
 	httpClient := &http.Client{Timeout: 10 * time.Second}
@@ -3204,7 +3102,7 @@ func phaseWaitForEntriesV2(endpoint string, auth mediaTestAuth, deviceID string,
 		}
 
 		if count > 0 {
-			return mediaTestPhase{
+			return testPhase{
 				Name: "wait-flush", Status: "pass", Duration: ms(t0),
 				Detail: fmt.Sprintf("%d entries flushed in %s", count, time.Since(t0).Round(time.Millisecond)),
 			}
@@ -3212,7 +3110,7 @@ func phaseWaitForEntriesV2(endpoint string, auth mediaTestAuth, deviceID string,
 		time.Sleep(2 * time.Second)
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "wait-flush", Status: "fail", Duration: ms(t0),
 		Error: fmt.Sprintf("no entries after %s", timeout),
 	}
@@ -3221,7 +3119,7 @@ func phaseWaitForEntriesV2(endpoint string, auth mediaTestAuth, deviceID string,
 // phaseRecordingLatencyV2 uses v2 paths for recording detection.
 // For test-* devices (not provisioned), returns a soft pass since the recording
 // tracker only monitors provisioned devices.
-func phaseRecordingLatencyV2(endpoint string, auth mediaTestAuth, deviceID string) mediaTestPhase {
+func phaseRecordingLatencyV2(endpoint string, auth mediaTestAuth, deviceID string) testPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
@@ -3232,7 +3130,7 @@ func phaseRecordingLatencyV2(endpoint string, auth mediaTestAuth, deviceID strin
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: "recording-latency", Status: "pass", Duration: ms(t0),
+		return testPhase{Name: "recording-latency", Status: "pass", Duration: ms(t0),
 			Detail: "skipped — recordings API unreachable"}
 	}
 	body, _ := io.ReadAll(resp.Body)
@@ -3243,7 +3141,7 @@ func phaseRecordingLatencyV2(endpoint string, auth mediaTestAuth, deviceID strin
 		Error string `json:"error"`
 	}
 	if json.Unmarshal(body, &errResp) == nil && errResp.Error != "" {
-		return mediaTestPhase{Name: "recording-latency", Status: "pass", Duration: ms(t0),
+		return testPhase{Name: "recording-latency", Status: "pass", Duration: ms(t0),
 			Detail: fmt.Sprintf("skipped — %s (test device not provisioned)", errResp.Error)}
 	}
 
@@ -3266,7 +3164,7 @@ func phaseRecordingLatencyV2(endpoint string, auth mediaTestAuth, deviceID strin
 		json.Unmarshal(body, &data)
 
 		if len(data.Recordings) > 0 {
-			return mediaTestPhase{
+			return testPhase{
 				Name: "recording-latency", Status: "pass", Duration: ms(t0),
 				Detail: fmt.Sprintf("recording appeared in %s", time.Since(t0).Round(time.Millisecond)),
 			}
@@ -3274,14 +3172,14 @@ func phaseRecordingLatencyV2(endpoint string, auth mediaTestAuth, deviceID strin
 		time.Sleep(5 * time.Second)
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "recording-latency", Status: "fail", Duration: ms(t0),
 		Error: fmt.Sprintf("no recording after %s", time.Since(t0).Round(time.Second)),
 	}
 }
 
 // phaseHLSVerifyV2 uses v2 paths for HLS verification.
-func phaseHLSVerifyV2(endpoint string, auth mediaTestAuth, deviceID string, expectedDur time.Duration) mediaTestPhase {
+func phaseHLSVerifyV2(endpoint string, auth mediaTestAuth, deviceID string, expectedDur time.Duration) testPhase {
 	t0 := time.Now()
 	url := fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", endpoint, deviceID)
 	req, _ := http.NewRequest("GET", url, nil)
@@ -3289,19 +3187,19 @@ func phaseHLSVerifyV2(endpoint string, auth mediaTestAuth, deviceID string, expe
 
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
-		return mediaTestPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		return testPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != 200 {
-		return mediaTestPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
+		return testPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
 	}
 
 	playlist := string(body)
 	segCount := strings.Count(playlist, "#EXTINF:")
 	if segCount == 0 {
-		return mediaTestPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: "no segments in playlist"}
+		return testPhase{Name: "hls", Status: "fail", Duration: ms(t0), Error: "no segments in playlist"}
 	}
 
 	expectedSegs := int(expectedDur.Seconds() / 10)
@@ -3309,7 +3207,7 @@ func phaseHLSVerifyV2(endpoint string, auth mediaTestAuth, deviceID string, expe
 		expectedSegs = 1
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "hls", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d segments in playlist (expected ~%d)", segCount, expectedSegs),
 	}
@@ -3320,7 +3218,7 @@ func phaseHLSVerifyV2(endpoint string, auth mediaTestAuth, deviceID string, expe
 // Measures per-frame latency p50/p95/p99 and sustained throughput.
 // Two modes: BLE (16:1 audio:video, ~1fps video) and WiFi MJPEG (4:1, ~4fps video).
 // Default is BLE; pass deviceID ending in "-wifi" to use WiFi MJPEG ratios.
-func runRealworldScenario(c *client, result *mediaTestReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+func runRealworldScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
 	// Auto-detect mode from deviceID suffix, or default BLE
 	audioIntervalMs := 60 // Opus: 60ms frames (16.5 fps)
 	videoIntervalMs := 1000 // BLE: ~1 fps video (16:1 ratio)
@@ -3349,7 +3247,7 @@ func runRealworldScenario(c *client, result *mediaTestReport, endpoint string, a
 	}
 	conn, _, err := dialer.Dial(wsURL, headers)
 	if err != nil {
-		ph := mediaTestPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		ph := testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: err.Error()}
 		result.Phases = append(result.Phases, ph)
 		printPhase(c, ph, verbose)
 		return finishTest(c, result, start)
@@ -3365,7 +3263,7 @@ func runRealworldScenario(c *client, result *mediaTestReport, endpoint string, a
 	var resume map[string]any
 	conn.ReadJSON(&resume)
 	if errMsg, ok := resume["error"].(string); ok {
-		ph := mediaTestPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: errMsg}
+		ph := testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: errMsg}
 		result.Phases = append(result.Phases, ph)
 		printPhase(c, ph, verbose)
 		return finishTest(c, result, start)
@@ -3375,7 +3273,7 @@ func runRealworldScenario(c *client, result *mediaTestReport, endpoint string, a
 		watermark = uint64(wm)
 	}
 
-	ph := mediaTestPhase{Name: "ws-connect", Status: "pass", Duration: ms(t0),
+	ph := testPhase{Name: "ws-connect", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("connected, watermark=%d, mode=%s, ratio=%d:1", watermark, mode, audioVideoRatio)}
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
@@ -3497,7 +3395,7 @@ drained:
 	audioKBs := float64(audioFramesSent*len(opusPayload)) / 1024 / elapsed.Seconds()
 	videoKBs := float64(videoFramesSent*len(jpegPayload)) / 1024 / elapsed.Seconds()
 
-	ph = mediaTestPhase{Name: "mixed-stream", Status: "pass", Duration: ms(t0),
+	ph = testPhase{Name: "mixed-stream", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d frames (audio=%d video=%d) in %s, %.1f fps, %d durable_acks, write latency p50=%.0fus p95=%.0fus p99=%.0fus, throughput audio=%.1fKB/s video=%.1fKB/s",
 			totalFrames, audioFramesSent, videoFramesSent, elapsed.Round(time.Millisecond), fps, ackCount, p50, p95, p99, audioKBs, videoKBs)}
 	result.Phases = append(result.Phases, ph)
@@ -3525,7 +3423,7 @@ drained:
 }
 
 // phaseRecordingLatency measures how long until a recording appears in listRecordings.
-func phaseRecordingLatency(endpoint string, auth mediaTestAuth, deviceID string) mediaTestPhase {
+func phaseRecordingLatency(endpoint string, auth mediaTestAuth, deviceID string) testPhase {
 	t0 := time.Now()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	deadline := time.Now().Add(90 * time.Second)
@@ -3549,7 +3447,7 @@ func phaseRecordingLatency(endpoint string, auth mediaTestAuth, deviceID string)
 		json.Unmarshal(body, &data)
 
 		if len(data.Recordings) > 0 {
-			return mediaTestPhase{
+			return testPhase{
 				Name: "recording-latency", Status: "pass", Duration: ms(t0),
 				Detail: fmt.Sprintf("recording appeared in %s", time.Since(t0).Round(time.Millisecond)),
 			}
@@ -3557,7 +3455,7 @@ func phaseRecordingLatency(endpoint string, auth mediaTestAuth, deviceID string)
 		time.Sleep(5 * time.Second)
 	}
 
-	return mediaTestPhase{
+	return testPhase{
 		Name: "recording-latency", Status: "fail", Duration: ms(t0),
 		Error: fmt.Sprintf("no recording after %s", time.Since(t0).Round(time.Second)),
 	}
@@ -3567,7 +3465,7 @@ func phaseRecordingLatency(endpoint string, auth mediaTestAuth, deviceID string)
 // Phase A: bulk drain in batches of 50 (SDK's RelayUploader batch size).
 // Phase B: mid-batch drop — WS closes after frame 25 of a batch, reconnects, re-sends
 // the same range from last unacked seq (platform must deduplicate).
-func runBacklogDrainScenario(c *client, result *mediaTestReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+func runBacklogDrainScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
 	totalFrames := int(dur.Seconds()) * 16
 	if totalFrames < 500 {
 		totalFrames = 500
@@ -3589,7 +3487,7 @@ func runBacklogDrainScenario(c *client, result *mediaTestReport, endpoint string
 	}
 	now := time.Now().UnixMilli()
 
-	dialWS := func(name string) (*websocket.Conn, mediaTestPhase) {
+	dialWS := func(name string) (*websocket.Conn, testPhase) {
 		t0 := time.Now()
 		dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 		headers := http.Header{}
@@ -3600,7 +3498,7 @@ func runBacklogDrainScenario(c *client, result *mediaTestReport, endpoint string
 		}
 		conn, _, err := dialer.Dial(wsURL, headers)
 		if err != nil {
-			return nil, mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+			return nil, testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
 		}
 		hello := map[string]any{
 			"uid": "cli-test", "root_id": deviceID,
@@ -3612,13 +3510,13 @@ func runBacklogDrainScenario(c *client, result *mediaTestReport, endpoint string
 		conn.ReadJSON(&resume)
 		if errMsg, ok := resume["error"].(string); ok {
 			conn.Close()
-			return nil, mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: errMsg}
+			return nil, testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: errMsg}
 		}
 		wm := uint64(0)
 		if v, ok := resume["watermark"].(float64); ok {
 			wm = uint64(v)
 		}
-		return conn, mediaTestPhase{Name: name, Status: "pass", Duration: ms(t0),
+		return conn, testPhase{Name: name, Status: "pass", Duration: ms(t0),
 			Detail: fmt.Sprintf("connected, watermark=%d", wm)}
 	}
 
@@ -3684,7 +3582,7 @@ func runBacklogDrainScenario(c *client, result *mediaTestReport, endpoint string
 	framesSent = midBatchEnd
 
 	elapsed := time.Since(t0)
-	ph = mediaTestPhase{Name: "drain-phase1", Status: "pass", Duration: ms(t0),
+	ph = testPhase{Name: "drain-phase1", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d frames in %d batches + %d mid-batch, %.0f fps",
 			framesSent, batchesSent, midBatchHalf, float64(framesSent)/elapsed.Seconds())}
 	result.Phases = append(result.Phases, ph)
@@ -3738,7 +3636,7 @@ func runBacklogDrainScenario(c *client, result *mediaTestReport, endpoint string
 	elapsed = time.Since(t0)
 	resumeFrames := totalFrames - midBatchStart
 	overlapFrames := midBatchHalf
-	ph = mediaTestPhase{Name: "drain-phase2", Status: "pass", Duration: ms(t0),
+	ph = testPhase{Name: "drain-phase2", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d frames (%d overlap re-sent) in %d batches, %.0f fps",
 			resumeFrames, overlapFrames, batchesSent, float64(resumeFrames)/elapsed.Seconds())}
 	result.Phases = append(result.Phases, ph)
@@ -3785,7 +3683,7 @@ backlogDrained:
 // segments flush only on disconnect (deferred Flush), after the ack delivery
 // channel is closed. Each connection uses non-overlapping seq ranges so data
 // integrity is verified regardless of watermark state.
-func runWatermarkResumeScenario(c *client, result *mediaTestReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+func runWatermarkResumeScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
 	framesPhase1 := 100
 	framesPhase2 := 50
 	framesPhase3 := 50
@@ -3807,7 +3705,7 @@ func runWatermarkResumeScenario(c *client, result *mediaTestReport, endpoint str
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
 	wsURL += "/v1/vault/ingest"
 
-	makeConn := func(name string) (*websocket.Conn, uint64, mediaTestPhase) {
+	makeConn := func(name string) (*websocket.Conn, uint64, testPhase) {
 		t0 := time.Now()
 		dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 		headers := http.Header{}
@@ -3818,7 +3716,7 @@ func runWatermarkResumeScenario(c *client, result *mediaTestReport, endpoint str
 		}
 		conn, _, err := dialer.Dial(wsURL, headers)
 		if err != nil {
-			return nil, 0, mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+			return nil, 0, testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
 		}
 		hello := map[string]any{
 			"uid": "cli-test", "root_id": deviceID,
@@ -3829,17 +3727,17 @@ func runWatermarkResumeScenario(c *client, result *mediaTestReport, endpoint str
 		conn.ReadJSON(&resume)
 		if errMsg, ok := resume["error"].(string); ok {
 			conn.Close()
-			return nil, 0, mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: errMsg}
+			return nil, 0, testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: errMsg}
 		}
 		wm := uint64(0)
 		if v, ok := resume["watermark"].(float64); ok {
 			wm = uint64(v)
 		}
-		return conn, wm, mediaTestPhase{Name: name, Status: "pass", Duration: ms(t0),
+		return conn, wm, testPhase{Name: name, Status: "pass", Duration: ms(t0),
 			Detail: fmt.Sprintf("watermark=%d", wm)}
 	}
 
-	sendFrames := func(conn *websocket.Conn, name string, startSeq uint64, count int, baseTime int64) mediaTestPhase {
+	sendFrames := func(conn *websocket.Conn, name string, startSeq uint64, count int, baseTime int64) testPhase {
 		t0 := time.Now()
 		opusPayload := make([]byte, 70)
 		for i := 0; i < count; i++ {
@@ -3847,7 +3745,7 @@ func runWatermarkResumeScenario(c *client, result *mediaTestReport, endpoint str
 			rootAt := baseTime + int64(seq)*60
 			frame := buildTestFrameV2(seq, rootAt, 16000, 1, 60, uint32(seq), 0, 1, opusPayload)
 			if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
-				return mediaTestPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+				return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
 			}
 		}
 		// Drain any acks briefly
@@ -3859,7 +3757,7 @@ func runWatermarkResumeScenario(c *client, result *mediaTestReport, endpoint str
 			}
 		}
 		conn.SetReadDeadline(time.Time{})
-		return mediaTestPhase{Name: name, Status: "pass", Duration: ms(t0),
+		return testPhase{Name: name, Status: "pass", Duration: ms(t0),
 			Detail: fmt.Sprintf("%d frames (seq %d–%d)", count, startSeq, startSeq+uint64(count)-1)}
 	}
 
@@ -3963,7 +3861,7 @@ func runWatermarkResumeScenario(c *client, result *mediaTestReport, endpoint str
 // --- live-latency: measures end-to-end time from first frame to LL-HLS partial visible ---
 // Creates a share, starts streaming, polls the share's LL-HLS playlist.
 // Regression threshold: 2.0 seconds.
-func runLiveLatencyScenario(c *client, result *mediaTestReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+func runLiveLatencyScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
 	const regressionThresholdMs = 2000
 
 	if !c.jsonOutput {
@@ -3995,7 +3893,7 @@ func runLiveLatencyScenario(c *client, result *mediaTestReport, endpoint string,
 	}
 	conn, _, err := dialer.Dial(wsURL, headers)
 	if err != nil {
-		ph = mediaTestPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		ph = testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: err.Error()}
 		result.Phases = append(result.Phases, ph)
 		printPhase(c, ph, verbose)
 		return finishTest(c, result, start)
@@ -4008,12 +3906,12 @@ func runLiveLatencyScenario(c *client, result *mediaTestReport, endpoint string,
 	conn.ReadJSON(&resume)
 	if errMsg, ok := resume["error"].(string); ok {
 		conn.Close()
-		ph = mediaTestPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: errMsg}
+		ph = testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: errMsg}
 		result.Phases = append(result.Phases, ph)
 		printPhase(c, ph, verbose)
 		return finishTest(c, result, start)
 	}
-	ph = mediaTestPhase{Name: "ws-connect", Status: "pass", Duration: ms(t0)}
+	ph = testPhase{Name: "ws-connect", Status: "pass", Duration: ms(t0)}
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
@@ -4075,13 +3973,13 @@ func runLiveLatencyScenario(c *client, result *mediaTestReport, endpoint string,
 		detail := fmt.Sprintf("%dms to first LL-HLS partial (%d parts, %d frames sent)", llLatencyMs, partCount, framesSent)
 		if llLatencyMs > regressionThresholdMs {
 			status = "fail"
-			ph = mediaTestPhase{Name: "ll-hls-latency", Status: status, Duration: float64(llLatencyMs),
+			ph = testPhase{Name: "ll-hls-latency", Status: status, Duration: float64(llLatencyMs),
 				Error: fmt.Sprintf("%dms exceeds %dms threshold (%d parts)", llLatencyMs, regressionThresholdMs, partCount)}
 		} else {
-			ph = mediaTestPhase{Name: "ll-hls-latency", Status: status, Duration: float64(llLatencyMs), Detail: detail}
+			ph = testPhase{Name: "ll-hls-latency", Status: status, Duration: float64(llLatencyMs), Detail: detail}
 		}
 	} else {
-		ph = mediaTestPhase{Name: "ll-hls-latency", Status: "fail", Duration: ms(streamStart),
+		ph = testPhase{Name: "ll-hls-latency", Status: "fail", Duration: ms(streamStart),
 			Error: "no LL-HLS partials appeared within 20s"}
 	}
 	result.Phases = append(result.Phases, ph)
