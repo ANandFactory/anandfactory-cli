@@ -817,18 +817,11 @@ func cmdInspect(c *client, args []string) error {
 	case "categories":
 		return inspectCategories(c)
 
-	case "transcribe":
-		window := "24h"
-		if len(args) > 1 {
-			window = args[1]
-		}
-		return inspectTranscribe(c, window)
-
 	case "test":
 		return cmdInspectTest(c, args[1:])
 
 	default:
-		return fmt.Errorf("unknown inspect subcommand: %s\n  try: summary, daily, categories, health, host, pg, tasks, services, uptime,\n       sla, logs, traces, transcribe, test, api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot", sub)
+		return fmt.Errorf("unknown inspect subcommand: %s\n  try: summary, daily, categories, health, host, pg, tasks, services, uptime,\n       sla, logs, traces, test, api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot", sub)
 	}
 }
 
@@ -1044,77 +1037,6 @@ func inspectTraces(c *client, window string) error {
 	if r.Count == 0 {
 		fmt.Println("  (none)")
 	}
-	return nil
-}
-
-func inspectTranscribe(c *client, window string) error {
-	r, err := c.sdk.InspectTranscribe(c.ctx(), window)
-	if err != nil {
-		return err
-	}
-	if c.jsonOutput {
-		c.printAnyResult(r)
-		return nil
-	}
-	fmt.Printf("=== Transcribe (ASR) — %s ===\n\n", r.Window)
-
-	fmt.Println("  Provider")
-	if r.Provider.ID != "" {
-		fmt.Printf("    Name:      %s\n", r.Provider.Name)
-		fmt.Printf("    ID:        %s\n", r.Provider.ID[:min(8, len(r.Provider.ID))])
-		fmt.Printf("    Model:     %s\n", r.Provider.Model)
-		fmt.Printf("    Upstream:  %s\n", r.Provider.BaseURL)
-		if r.Provider.UpstreamOK {
-			fmt.Printf("    Health:    OK (%dms)\n", r.Provider.UpstreamMs)
-		} else {
-			fmt.Printf("    Health:    DOWN (%s, %dms)\n", r.Provider.UpstreamErr, r.Provider.UpstreamMs)
-		}
-	} else {
-		fmt.Println("    (no ASR provider configured)")
-	}
-
-	fmt.Println("\n  Traffic")
-	fmt.Printf("    Total:         %d\n", r.Total)
-	fmt.Printf("    Success:       %d\n", r.OK)
-	fmt.Printf("    Errors:        %d\n", r.Errors)
-	if r.Total > 0 {
-		fmt.Printf("    Success rate:  %.2f%%\n", r.SuccessRate)
-	}
-	if r.LastRequest != nil {
-		fmt.Printf("    Last request:  %s\n", *r.LastRequest)
-	}
-
-	if r.OK > 0 {
-		fmt.Println("\n  Latency (success only)")
-		fmt.Printf("    Avg:  %.0f ms\n", r.AvgMs)
-		fmt.Printf("    P50:  %.0f ms\n", r.P50Ms)
-		fmt.Printf("    P95:  %.0f ms\n", r.P95Ms)
-		fmt.Printf("    P99:  %.0f ms\n", r.P99Ms)
-	}
-
-	if len(r.ByOrg) > 0 {
-		fmt.Println("\n  By Org")
-		for _, o := range r.ByOrg {
-			name := o.OrgName
-			if name == "" {
-				name = o.OrgID[:min(8, len(o.OrgID))]
-			}
-			fmt.Printf("    %-24s  %4d reqs  %2d err  avg=%4.0fms  p95=%4.0fms\n",
-				name, o.Requests, o.Errors, o.AvgMs, o.P95Ms)
-		}
-	}
-
-	if len(r.TopErrors) > 0 {
-		fmt.Println("\n  Top Errors")
-		for _, e := range r.TopErrors {
-			detail := e.Detail
-			if len(detail) > 80 {
-				detail = detail[:80] + "..."
-			}
-			fmt.Printf("    %3d×  %s\n", e.Count, detail)
-		}
-	}
-
 	return nil
 }
 
