@@ -54,9 +54,9 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "inspect":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: summary, api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot")
+			return fmt.Errorf("subcommand required: summary, health, host, pg, tasks, services, uptime, sla, logs, traces,\n       api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot")
 		}
-		return cmdInspect(c, args[0])
+		return cmdInspect(c, args)
 
 	case "products":
 		if len(args) == 0 {
@@ -724,8 +724,9 @@ func cmdStats(c *client) error {
 
 // --- Inspect ---
 
-func cmdInspect(c *client, sub string) error {
+func cmdInspect(c *client, args []string) error {
 	ctx := c.ctx()
+	sub := args[0]
 	switch sub {
 	case "summary":
 		s, err := c.sdk.InspectSummary(ctx)
@@ -777,6 +778,25 @@ func cmdInspect(c *client, sub string) error {
 		return inspectGeneric(c, "services", c.sdk.InspectServiceMetrics)
 	case "uptime":
 		return inspectUptime(c)
+
+	case "sla":
+		window := "24h"
+		if len(args) > 1 {
+			window = args[1]
+		}
+		return inspectSLA(c, window)
+	case "logs":
+		level := "ERROR"
+		if len(args) > 1 {
+			level = strings.ToUpper(args[1])
+		}
+		return inspectLogs(c, level)
+	case "traces":
+		window := "1h"
+		if len(args) > 1 {
+			window = args[1]
+		}
+		return inspectTraces(c, window)
 
 	default:
 		return fmt.Errorf("unknown inspect subcommand: %s\n  try: summary, health, host, pg, tasks, services, uptime,\n       api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot", sub)
@@ -893,6 +913,100 @@ func inspectUptime(c *client) error {
 	}
 	for _, it := range r.Items {
 		fmt.Printf("  %-35s  %-20s  up %.1fh  (since %s)\n", it.Job+"/"+it.Instance, it.Job, it.UptimeH, it.StartedAt)
+	}
+	return nil
+}
+
+func inspectSLA(c *client, window string) error {
+	r, err := c.sdk.InspectSLA(c.ctx(), window)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(r)
+		return nil
+	}
+	fmt.Printf("=== SLA Report (%s) ===\n\n", r.Window)
+
+	fmt.Println("  Availability")
+	fmt.Printf("    Platform:  %6.2f%%\n", r.Availability.Platform)
+	fmt.Printf("    Services:  %6.2f%%\n", r.Availability.Services)
+	fmt.Printf("    Vault:     %6.2f%%\n", r.Availability.Vault)
+
+	fmt.Println("\n  API")
+	fmt.Printf("    Success rate:     %6.2f%%\n", r.API.SuccessRate)
+	fmt.Printf("    Server errors:    %6.2f%%\n", r.API.ServerErrRate)
+	fmt.Printf("    Client errors:    %6.2f%%\n", r.API.ClientErrRate)
+	fmt.Printf("    P50 latency:      %6.1f ms\n", r.API.P50Ms)
+	fmt.Printf("    P95 latency:      %6.1f ms\n", r.API.P95Ms)
+	fmt.Printf("    P99 latency:      %6.1f ms\n", r.API.P99Ms)
+	fmt.Printf("    Throughput:        %.4f req/s\n", r.API.TotalReqs)
+
+	fmt.Println("\n  Traces")
+	fmt.Printf("    Error traces:  %d\n", r.Traces.ErrorTraces)
+	if r.Traces.SlowestOp != "" {
+		fmt.Printf("    Slowest:       %.1f ms  %s\n", r.Traces.SlowestMs, r.Traces.SlowestOp)
+	}
+
+	fmt.Println("\n  Logs (today)")
+	fmt.Printf("    Errors:    %d\n", r.Logs.Errors)
+	fmt.Printf("    Warnings:  %d\n", r.Logs.Warnings)
+	fmt.Printf("    Panics:    %d\n", r.Logs.Panics)
+
+	fmt.Println("\n  Database")
+	fmt.Printf("    Slow queries:  %d\n", r.DB.SlowQueries)
+	fmt.Printf("    PG errors:     %d\n", r.DB.PGErrors)
+	fmt.Printf("    Largest DB:    %.1f MB (%s)\n", r.DB.LargestDBMB, r.DB.LargestDBName)
+	fmt.Printf("    Active locks:  %d\n", r.DB.ActiveLocks)
+	return nil
+}
+
+func inspectLogs(c *client, level string) error {
+	r, err := c.sdk.InspectLogs(c.ctx(), level, 20)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(r)
+		return nil
+	}
+	fmt.Printf("=== logs (%s) — %d entries ===\n", r.Level, r.Count)
+	for _, e := range r.Entries {
+		ts := e.Time
+		if len(ts) > 19 {
+			ts = ts[:19]
+		}
+		if e.Method != "" {
+			fmt.Printf("  %s  [%s] %s %s → %d (%dms)\n", ts, e.Instance, e.Method, e.Path, e.Status, e.LatencyMs)
+		} else {
+			fmt.Printf("  %s  [%s] %s\n", ts, e.Instance, e.Message)
+		}
+	}
+	if r.Count == 0 {
+		fmt.Println("  (none)")
+	}
+	return nil
+}
+
+func inspectTraces(c *client, window string) error {
+	r, err := c.sdk.InspectTraces(c.ctx(), window, 20)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(r)
+		return nil
+	}
+	fmt.Printf("=== traces (%s) — %d traces ===\n", window, r.Count)
+	for _, t := range r.Items {
+		status := "OK"
+		if t.Status == "error" {
+			status = "ERR"
+		}
+		fmt.Printf("  %-4s  %8.1fms  %d spans  %s  %s\n", status, t.DurationMs, t.SpanCount, t.TraceID[:min(16, len(t.TraceID))], t.Operation)
+	}
+	if r.Count == 0 {
+		fmt.Println("  (none)")
 	}
 	return nil
 }
