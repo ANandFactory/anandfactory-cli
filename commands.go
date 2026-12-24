@@ -1078,19 +1078,44 @@ func inspectCategories(c *client) error {
 		return nil
 	}
 
-	fmt.Println("=== API Categories ===")
+	lastPersona := ""
 	for _, cat := range r.Categories {
+		if cat.Persona != lastPersona {
+			if lastPersona != "" {
+				fmt.Println()
+			}
+			fmt.Printf("=== %s ===\n", strings.ToUpper(cat.Persona))
+			lastPersona = cat.Persona
+		}
+
 		status := " OK "
 		if cat.Status == "over_budget" {
 			status = "OVER"
 		}
-		fmt.Printf("  [%s] %s\n", status, cat.Name)
-		fmt.Printf("         P95: %.0f ms (budget: %d ms)  P99: %.0f ms (budget: %d ms)\n",
-			cat.ActualP95, cat.LatencyP95, cat.ActualP99, cat.LatencyP99)
-		if cat.ErrorPct > 0 {
-			fmt.Printf("         Error: %.2f%% (budget: %.1f%%)\n", cat.ActualErr, cat.ErrorPct)
+		fmt.Printf("  [%s] %s", status, cat.Name)
+		if cat.Actual.RPS > 0 {
+			fmt.Printf("  (%.3f req/s)", cat.Actual.RPS)
 		}
-		fmt.Printf("         Routes: %s\n", strings.Join(cat.Routes, ", "))
+		fmt.Println()
+
+		fmt.Printf("         latency   P50: %.0f/%d ms   P95: %.0f/%d ms   P99: %.0f/%d ms\n",
+			cat.Actual.P50, cat.Budget.P50, cat.Actual.P95, cat.Budget.P95, cat.Actual.P99, cat.Budget.P99)
+		fmt.Printf("         errors    5xx: %.2f%%/%.2f%%", cat.Actual.Err, cat.Budget.Err)
+		if cat.Budget.CE > 0 {
+			fmt.Printf("   4xx: %.1f%%/%.1f%%", cat.Actual.CE, cat.Budget.CE)
+		}
+		fmt.Println()
+		if cat.Budget.Avl > 0 {
+			fmt.Printf("         avail     target: %.2f%%", cat.Budget.Avl)
+			if cat.Budget.Tmo > 0 {
+				fmt.Printf("   timeout: %dms", cat.Budget.Tmo)
+			}
+			fmt.Println()
+		}
+
+		for _, v := range cat.Violations {
+			fmt.Printf("         !! %s: %s > budget %s\n", v.Metric, v.Actual, v.Budget)
+		}
 	}
 	fmt.Println()
 	return nil
