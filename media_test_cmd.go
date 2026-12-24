@@ -2273,13 +2273,15 @@ func phaseShareHLSVerify(endpoint string, auth mediaTestAuth, deviceID, shareTok
 	pBody, _ := io.ReadAll(pResp.Body)
 	pResp.Body.Close()
 
-	// Extract first segment path from playlist (e.g. "seg/1732456000000-1732456010000.ts")
+	// Extract first segment path from playlist (e.g. "seg/1732456000000-1732456010000.m4s")
 	var segRange string
 	for _, line := range strings.Split(string(pBody), "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "seg/") && strings.HasSuffix(line, ".ts") {
+		if strings.HasPrefix(line, "seg/") && strings.Contains(line, ".m4s") {
 			segRange = strings.TrimPrefix(line, "seg/")
-			segRange = strings.TrimSuffix(segRange, ".ts")
+			if idx := strings.Index(segRange, ".m4s"); idx >= 0 {
+				segRange = segRange[:idx]
+			}
 			break
 		}
 	}
@@ -2288,7 +2290,7 @@ func phaseShareHLSVerify(endpoint string, auth mediaTestAuth, deviceID, shareTok
 	}
 
 	// Fetch segment via share
-	url := fmt.Sprintf("%s/share/%s/hls/seg/%s.ts", endpoint, shareToken, segRange)
+	url := fmt.Sprintf("%s/share/%s/hls/seg/%s.m4s", endpoint, shareToken, segRange)
 	resp, err := (&http.Client{Timeout: 60 * time.Second}).Get(url)
 	if err != nil {
 		return mediaTestPhase{Name: "share-hls", Status: "fail", Duration: ms(t0), Error: err.Error()}
@@ -2306,7 +2308,7 @@ func phaseShareHLSVerify(endpoint string, auth mediaTestAuth, deviceID, shareTok
 
 	return mediaTestPhase{
 		Name: "share-hls", Status: "pass", Duration: ms(t0),
-		Detail: fmt.Sprintf("%s MPEG-TS segment via share", formatBytes(int64(len(body)))),
+		Detail: fmt.Sprintf("%s fMP4 segment via share", formatBytes(int64(len(body)))),
 	}
 }
 
@@ -2618,7 +2620,7 @@ func phaseLLPartFetch(platformURL, token string) mediaTestPhase {
 	}
 
 	return mediaTestPhase{Name: "ll-part-fetch", Status: "pass", Duration: ms(t0),
-		Detail: fmt.Sprintf("%.1fKB MPEG-TS partial from %s", float64(len(partData))/1024, partURI)}
+		Detail: fmt.Sprintf("%.1fKB fMP4 partial from %s", float64(len(partData))/1024, partURI)}
 }
 
 func phaseLLSharePage(platformURL, token string) mediaTestPhase {
