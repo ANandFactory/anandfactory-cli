@@ -798,6 +798,9 @@ func cmdInspect(c *client, args []string) error {
 		}
 		return inspectTraces(c, window)
 
+	case "daily":
+		return inspectDaily(c)
+
 	default:
 		return fmt.Errorf("unknown inspect subcommand: %s\n  try: summary, health, host, pg, tasks, services, uptime,\n       api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot", sub)
 	}
@@ -1008,6 +1011,55 @@ func inspectTraces(c *client, window string) error {
 	if r.Count == 0 {
 		fmt.Println("  (none)")
 	}
+	return nil
+}
+
+func inspectDaily(c *client) error {
+	r, err := c.sdk.InspectDaily(c.ctx())
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(r)
+		return nil
+	}
+
+	scoreLabel := "HEALTHY"
+	if r.Score < 50 {
+		scoreLabel = "CRITICAL"
+	} else if r.Score < 80 {
+		scoreLabel = "DEGRADED"
+	}
+	fmt.Printf("=== Daily Health Report — Score: %d/100 (%s) ===\n", r.Score, scoreLabel)
+	fmt.Printf("    Generated: %s\n\n", r.GeneratedAt)
+
+	sevIcon := map[string]string{"critical": "CRIT", "warning": "WARN", "info": "INFO", "ok": " OK "}
+	lastCat := ""
+
+	for _, f := range r.Findings {
+		if f.Category != lastCat {
+			if lastCat != "" {
+				fmt.Println()
+			}
+			fmt.Printf("  [%s]\n", strings.ToUpper(f.Category))
+			lastCat = f.Category
+		}
+		icon := sevIcon[f.Severity]
+		fmt.Printf("    %s  %s", icon, f.Title)
+		if f.Today != "" && f.Yesterday != "" {
+			fmt.Printf("  (today: %s, yesterday: %s)", f.Today, f.Yesterday)
+		} else if f.Today != "" {
+			fmt.Printf("  (%s)", f.Today)
+		}
+		fmt.Println()
+		if f.Detail != "" {
+			fmt.Printf("          %s\n", f.Detail)
+		}
+		if f.Action != "" {
+			fmt.Printf("          → %s\n", f.Action)
+		}
+	}
+	fmt.Println()
 	return nil
 }
 
