@@ -801,8 +801,11 @@ func cmdInspect(c *client, args []string) error {
 	case "daily":
 		return inspectDaily(c)
 
+	case "categories":
+		return inspectCategories(c)
+
 	default:
-		return fmt.Errorf("unknown inspect subcommand: %s\n  try: summary, health, host, pg, tasks, services, uptime,\n       api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot", sub)
+		return fmt.Errorf("unknown inspect subcommand: %s\n  try: summary, daily, categories, health, host, pg, tasks, services, uptime,\n       sla, logs, traces, api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot", sub)
 	}
 }
 
@@ -1064,6 +1067,34 @@ func inspectDaily(c *client) error {
 }
 
 // --- Products ---
+
+func inspectCategories(c *client) error {
+	r, err := c.sdk.InspectCategories(c.ctx())
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(r)
+		return nil
+	}
+
+	fmt.Println("=== API Categories ===")
+	for _, cat := range r.Categories {
+		status := " OK "
+		if cat.Status == "over_budget" {
+			status = "OVER"
+		}
+		fmt.Printf("  [%s] %s\n", status, cat.Name)
+		fmt.Printf("         P95: %.0f ms (budget: %d ms)  P99: %.0f ms (budget: %d ms)\n",
+			cat.ActualP95, cat.LatencyP95, cat.ActualP99, cat.LatencyP99)
+		if cat.ErrorPct > 0 {
+			fmt.Printf("         Error: %.2f%% (budget: %.1f%%)\n", cat.ActualErr, cat.ErrorPct)
+		}
+		fmt.Printf("         Routes: %s\n", strings.Join(cat.Routes, ", "))
+	}
+	fmt.Println()
+	return nil
+}
 
 func cmdProductList(c *client) error {
 	products, err := c.sdk.ListProducts(c.ctx(), nil)
