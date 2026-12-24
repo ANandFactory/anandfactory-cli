@@ -764,8 +764,22 @@ func cmdInspect(c *client, sub string) error {
 		return inspectSingle(c, sub, c.sdk.InspectDBSlow)
 	case "db-hot":
 		return inspectSingle(c, sub, c.sdk.InspectDBHot)
+
+	case "health":
+		return inspectHealth(c)
+	case "host":
+		return inspectGeneric(c, "host", c.sdk.InspectHost)
+	case "pg":
+		return inspectGeneric(c, "pg", c.sdk.InspectPG)
+	case "tasks":
+		return inspectGeneric(c, "tasks", c.sdk.InspectTasks)
+	case "services":
+		return inspectGeneric(c, "services", c.sdk.InspectServiceMetrics)
+	case "uptime":
+		return inspectUptime(c)
+
 	default:
-		return fmt.Errorf("unknown inspect subcommand: %s (try: summary, api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot)", sub)
+		return fmt.Errorf("unknown inspect subcommand: %s\n  try: summary, health, host, pg, tasks, services, uptime,\n       api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot", sub)
 	}
 }
 
@@ -805,6 +819,82 @@ func printInspectItems(items []anandfactory.InspectItem, kind string) {
 			fmt.Printf("  %10.4f/s  %-6s %s\n", it.Value, it.Method, it.Route)
 		}
 	}
+}
+
+func inspectHealth(c *client) error {
+	h, err := c.sdk.InspectHealth(c.ctx())
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(h)
+		return nil
+	}
+	fmt.Printf("=== Platform Health: %s ===\n", strings.ToUpper(h.Status))
+	for _, svc := range h.Services {
+		mark := "OK"
+		if svc.Status != "up" {
+			mark = "DOWN"
+		}
+		ver := ""
+		if svc.Commit != "" {
+			ver = fmt.Sprintf(" (%s)", svc.Commit)
+		}
+		fmt.Printf("  %-4s  %-10s :%d  %5.1fms%s\n", mark, svc.Name, svc.Port, svc.LatencyMs, ver)
+	}
+	return nil
+}
+
+func inspectGeneric(c *client, label string, fn func(context.Context) (*anandfactory.InspectGeneric, error)) error {
+	r, err := fn(c.ctx())
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(r)
+		return nil
+	}
+	fmt.Printf("=== %s ===\n", label)
+	if len(r.Items) == 0 {
+		fmt.Println("  (none)")
+		return nil
+	}
+	for _, it := range r.Items {
+		unit := ""
+		if it.Unit != "" {
+			unit = " " + it.Unit
+		}
+		lbl := it.Label
+		if it.Label2 != "" {
+			lbl = it.Label + "/" + it.Label2
+		}
+		if lbl != "" {
+			fmt.Printf("  %-20s  %10.1f%s  %s\n", it.Name, it.Value, unit, lbl)
+		} else {
+			fmt.Printf("  %-20s  %10.1f%s\n", it.Name, it.Value, unit)
+		}
+	}
+	return nil
+}
+
+func inspectUptime(c *client) error {
+	r, err := c.sdk.InspectUptime(c.ctx())
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(r)
+		return nil
+	}
+	fmt.Println("=== uptime ===")
+	if len(r.Items) == 0 {
+		fmt.Println("  (none)")
+		return nil
+	}
+	for _, it := range r.Items {
+		fmt.Printf("  %-35s  %-20s  up %.1fh  (since %s)\n", it.Job+"/"+it.Instance, it.Job, it.UptimeH, it.StartedAt)
+	}
+	return nil
 }
 
 // --- Products ---
