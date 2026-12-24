@@ -783,7 +783,7 @@ func cmdInspect(c *client, args []string) error {
 		window := "24h"
 		orgID := ""
 		for i := 1; i < len(args); i++ {
-			if args[i] == "--org" && i+1 < len(args) {
+			if args[i] == "--org-id" && i+1 < len(args) {
 				orgID = args[i+1]
 				i++
 			} else {
@@ -807,7 +807,7 @@ func cmdInspect(c *client, args []string) error {
 	case "daily":
 		orgID := ""
 		for i := 1; i < len(args); i++ {
-			if args[i] == "--org" && i+1 < len(args) {
+			if args[i] == "--org-id" && i+1 < len(args) {
 				orgID = args[i+1]
 				i++
 			}
@@ -817,8 +817,11 @@ func cmdInspect(c *client, args []string) error {
 	case "categories":
 		return inspectCategories(c)
 
+	case "test":
+		return cmdInspectTest(c, args[1:])
+
 	default:
-		return fmt.Errorf("unknown inspect subcommand: %s\n  try: summary, daily, categories, health, host, pg, tasks, services, uptime,\n       sla, logs, traces, api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot", sub)
+		return fmt.Errorf("unknown inspect subcommand: %s\n  try: summary, daily, categories, health, host, pg, tasks, services, uptime,\n       sla, logs, traces, test, api-traffic, api-latency, api-errors, db-errors, db-slow, db-hot", sub)
 	}
 }
 
