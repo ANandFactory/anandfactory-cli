@@ -179,7 +179,7 @@ func scenarioInspectHealth(c *client) inspectTestReport {
 	ph3Start := time.Now()
 	unhealthy := 0
 	for _, svc := range r.Services {
-		if svc.Status != "ok" {
+		if svc.Status != "ok" && svc.Status != "up" {
 			unhealthy++
 		}
 	}
