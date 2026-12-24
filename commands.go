@@ -781,10 +781,16 @@ func cmdInspect(c *client, args []string) error {
 
 	case "sla":
 		window := "24h"
-		if len(args) > 1 {
-			window = args[1]
+		orgID := ""
+		for i := 1; i < len(args); i++ {
+			if args[i] == "--org" && i+1 < len(args) {
+				orgID = args[i+1]
+				i++
+			} else {
+				window = args[i]
+			}
 		}
-		return inspectSLA(c, window)
+		return inspectSLA(c, window, orgID)
 	case "logs":
 		level := "ERROR"
 		if len(args) > 1 {
@@ -799,7 +805,14 @@ func cmdInspect(c *client, args []string) error {
 		return inspectTraces(c, window)
 
 	case "daily":
-		return inspectDaily(c)
+		orgID := ""
+		for i := 1; i < len(args); i++ {
+			if args[i] == "--org" && i+1 < len(args) {
+				orgID = args[i+1]
+				i++
+			}
+		}
+		return inspectDaily(c, orgID)
 
 	case "categories":
 		return inspectCategories(c)
@@ -923,8 +936,8 @@ func inspectUptime(c *client) error {
 	return nil
 }
 
-func inspectSLA(c *client, window string) error {
-	r, err := c.sdk.InspectSLA(c.ctx(), window)
+func inspectSLA(c *client, window, orgID string) error {
+	r, err := c.sdk.InspectSLA(c.ctx(), window, orgID)
 	if err != nil {
 		return err
 	}
@@ -1024,8 +1037,8 @@ func inspectTraces(c *client, window string) error {
 	return nil
 }
 
-func inspectDaily(c *client) error {
-	r, err := c.sdk.InspectDaily(c.ctx())
+func inspectDaily(c *client, orgID string) error {
+	r, err := c.sdk.InspectDaily(c.ctx(), orgID)
 	if err != nil {
 		return err
 	}
