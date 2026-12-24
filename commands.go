@@ -948,6 +948,13 @@ func inspectSLA(c *client, window string) error {
 	fmt.Printf("    P99 latency:      %6.1f ms\n", r.API.P99Ms)
 	fmt.Printf("    Throughput:        %.4f req/s\n", r.API.TotalReqs)
 
+	if r.Noise.Scanner > 0 || r.Noise.Crawler > 0 || r.Noise.Unmatched > 0 {
+		fmt.Println("\n  Noise (excluded from above)")
+		if r.Noise.Scanner > 0 { fmt.Printf("    Scanner probes: %.0f  (/.env, /.git, /config.json, ...)\n", r.Noise.Scanner) }
+		if r.Noise.Crawler > 0 { fmt.Printf("    Crawlers:       %.0f  (/robots.txt, /sitemap.xml, ...)\n", r.Noise.Crawler) }
+		if r.Noise.Unmatched > 0 { fmt.Printf("    Unmatched:      %.0f  (unknown paths → 404)\n", r.Noise.Unmatched) }
+	}
+
 	fmt.Println("\n  Traces")
 	fmt.Printf("    Error traces:  %d\n", r.Traces.ErrorTraces)
 	if r.Traces.SlowestOp != "" {
