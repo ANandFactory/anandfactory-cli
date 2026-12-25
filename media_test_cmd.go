@@ -1915,6 +1915,10 @@ func runShareScenario(c *client, result *testReport, endpoint string, auth media
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
+	ph = phaseHLSDecode(endpoint, auth, deviceID, dur)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
 	ph = phaseRevokeShare(endpoint, auth, deviceID, shareToken)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
@@ -2059,6 +2063,153 @@ func phaseHLSVerify(endpoint string, auth mediaTestAuth, deviceID string, expect
 	return testPhase{
 		Name: "hls", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d segments in playlist (expected ~%d)", segCount, expectedSegs),
+	}
+}
+
+func phaseHLSDecode(endpoint string, auth mediaTestAuth, deviceID string, expectedDur time.Duration) testPhase {
+	t0 := time.Now()
+
+	httpClient := &http.Client{Timeout: 60 * time.Second}
+
+	// 1. Fetch playlist
+	playlistURL := fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", endpoint, deviceID)
+	req, _ := http.NewRequest("GET", playlistURL, nil)
+	auth.SetHeader(req)
+	pResp, err := httpClient.Do(req)
+	if err != nil {
+		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist: %v", err)}
+	}
+	pBody, _ := io.ReadAll(pResp.Body)
+	pResp.Body.Close()
+	if pResp.StatusCode != 200 {
+		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist HTTP %d", pResp.StatusCode)}
+	}
+	playlist := string(pBody)
+
+	// 2. Download init.mp4
+	initURL := fmt.Sprintf("%s/v1/media/%s/hls/init.mp4", endpoint, deviceID)
+	req, _ = http.NewRequest("GET", initURL, nil)
+	auth.SetHeader(req)
+	iResp, err := httpClient.Do(req)
+	if err != nil {
+		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("init: %v", err)}
+	}
+	initData, _ := io.ReadAll(iResp.Body)
+	iResp.Body.Close()
+	if iResp.StatusCode != 200 || len(initData) < 50 {
+		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("init HTTP %d (%d bytes)", iResp.StatusCode, len(initData))}
+	}
+
+	// 3. Download all segments (vault direct or CDN)
+	var stream bytes.Buffer
+	stream.Write(initData)
+	segCount := 0
+	totalSegBytes := 0
+	for _, line := range strings.Split(playlist, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		var segURL string
+		if strings.HasPrefix(line, "http") {
+			segURL = line
+		} else if strings.HasPrefix(line, "seg/") {
+			segPath := line
+			if idx := strings.Index(segPath, "?"); idx >= 0 {
+				segPath = segPath[:idx]
+			}
+			segURL = fmt.Sprintf("%s/v1/media/%s/hls/%s", endpoint, deviceID, segPath)
+		} else {
+			continue
+		}
+		req, _ = http.NewRequest("GET", segURL, nil)
+		if !strings.HasPrefix(line, "http") {
+			auth.SetHeader(req)
+		}
+		sResp, sErr := httpClient.Do(req)
+		if sErr != nil {
+			return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("seg %d: %v", segCount+1, sErr)}
+		}
+		segData, _ := io.ReadAll(sResp.Body)
+		sResp.Body.Close()
+		if sResp.StatusCode != 200 {
+			return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("seg %d HTTP %d (%d bytes)", segCount+1, sResp.StatusCode, len(segData))}
+		}
+		stream.Write(segData)
+		segCount++
+		totalSegBytes += len(segData)
+	}
+	if segCount == 0 {
+		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: "no segments downloaded"}
+	}
+
+	// 4. Write to temp file and probe with ffprobe
+	tmpFile, err := os.CreateTemp("", "hls-decode-*.mp4")
+	if err != nil {
+		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("tmpfile: %v", err)}
+	}
+	tmpFile.Write(stream.Bytes())
+	tmpFile.Close()
+	defer os.Remove(tmpFile.Name())
+
+	// 5. ffprobe: check codec, duration, frames
+	probeCmd := exec.Command("ffprobe",
+		"-v", "error",
+		"-select_streams", "a:0",
+		"-show_entries", "stream=codec_name,sample_rate,channels,nb_read_frames,duration",
+		"-count_frames",
+		"-of", "json",
+		tmpFile.Name(),
+	)
+	probeOut, probeErr := probeCmd.CombinedOutput()
+
+	var probeResult struct {
+		Streams []struct {
+			CodecName    string `json:"codec_name"`
+			SampleRate   string `json:"sample_rate"`
+			Channels     int    `json:"channels"`
+			NbReadFrames string `json:"nb_read_frames"`
+			Duration     string `json:"duration"`
+		} `json:"streams"`
+	}
+
+	if probeErr != nil {
+		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("ffprobe failed: %v — %s", probeErr, string(probeOut))}
+	}
+	if err := json.Unmarshal(probeOut, &probeResult); err != nil || len(probeResult.Streams) == 0 {
+		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("ffprobe: no audio stream found (output: %s)", string(probeOut))}
+	}
+
+	s := probeResult.Streams[0]
+	frames, _ := strconv.Atoi(s.NbReadFrames)
+	dur, _ := strconv.ParseFloat(s.Duration, 64)
+
+	// 6. Validate
+	var issues []string
+	if s.CodecName != "opus" && s.CodecName != "aac" && s.CodecName != "pcm_s16le" {
+		issues = append(issues, fmt.Sprintf("unexpected codec: %s", s.CodecName))
+	}
+	if frames == 0 {
+		issues = append(issues, "0 decoded frames")
+	}
+	if dur < 0.01 {
+		issues = append(issues, fmt.Sprintf("duration too short: %.3fs", dur))
+	}
+	if expectedDur > 0 && dur < expectedDur.Seconds()*0.5 {
+		issues = append(issues, fmt.Sprintf("duration %.1fs < 50%% of expected %.1fs", dur, expectedDur.Seconds()))
+	}
+
+	if len(issues) > 0 {
+		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("decode issues: %s (codec=%s frames=%d dur=%.3fs)", strings.Join(issues, "; "), s.CodecName, frames, dur)}
+	}
+
+	return testPhase{
+		Name: "hls-decode", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%s %dch %sHz, %d frames, %.1fs decoded from %d segments (%s)",
+			s.CodecName, s.Channels, s.SampleRate, frames, dur, segCount, formatBytes(int64(totalSegBytes))),
 	}
 }
 
@@ -2301,6 +2452,10 @@ func runWSShareScenario(c *client, result *testReport, endpoint string, auth med
 	}
 
 	ph = phaseHLSVerify(endpoint, auth, deviceID, dur)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	ph = phaseHLSDecode(endpoint, auth, deviceID, dur)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
@@ -3416,6 +3571,11 @@ drained:
 
 	// Phase 6: HLS verify
 	ph = phaseHLSVerifyV2(endpoint, auth, deviceID, dur)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 7: HLS decode — verify real audio frames render
+	ph = phaseHLSDecode(endpoint, auth, deviceID, dur)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
