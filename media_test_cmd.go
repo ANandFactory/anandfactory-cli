@@ -2600,13 +2600,16 @@ func runLLHLSScenario(c *client, result *testReport, endpoint string, auth media
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
-	// Phase 3: Generate A/V test data
-	audioData, videoData, ph := phaseGenerateAV(dur)
+	// Phase 3: Generate A/V test data (audio PCM + MJPEG frames)
+	audioData, _, ph := phaseGenerateAV(dur)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 	if ph.Status == "fail" {
 		return finishTest(c, result, start)
 	}
+	videoIntervalMs := 100
+	videoFrameCount := int(dur.Milliseconds()) / videoIntervalMs
+	jpegFrames := generateTestJPEGs(320, 240, videoFrameCount)
 
 	// Phase 4: Start WS streaming (audio + video) in background at REAL-TIME pace
 	wsDone := make(chan struct{})
@@ -2616,7 +2619,7 @@ func runLLHLSScenario(c *client, result *testReport, endpoint string, auth media
 		wsDone <- struct{}{}
 	}()
 	go func() {
-		wsVideoPh = phaseWSStreamRealtime(endpoint, auth, deviceID, 10, videoData, 100, 1, 16, dur)
+		wsVideoPh = phaseWSStreamMJPEG(endpoint, auth, deviceID, jpegFrames, videoIntervalMs, dur)
 		wsDone <- struct{}{}
 	}()
 
@@ -2651,8 +2654,8 @@ func runLLHLSScenario(c *client, result *testReport, endpoint string, auth media
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
-	// Small delay for connection cleanup
-	time.Sleep(1 * time.Second)
+	// Wait for video entries to be committed (WAL flush can lag)
+	phaseWaitForVideoEntries(endpoint, auth, deviceID, 10*time.Second)
 
 	ph = phaseLLPlaylistEnded(platformURL, shareToken)
 	result.Phases = append(result.Phases, ph)
@@ -3022,6 +3025,7 @@ func phaseGenerateAV(dur time.Duration) ([]byte, []byte, testPhase) {
 		"-f", "lavfi",
 		"-i", fmt.Sprintf("testsrc2=size=320x240:rate=10:duration=%s", secs),
 		"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+		"-g", "10",
 		"-bsf:v", "h264_mp4toannexb",
 		"-f", "h264",
 		"-y", tmp,
@@ -3267,6 +3271,71 @@ func buildTestFrameV2Flags(chunkSeq uint64, rootAt int64, sampleRate uint16, cha
 	return buf
 }
 
+func phaseWSStreamMJPEG(endpoint string, auth mediaTestAuth, deviceID string, frames [][]byte, intervalMs int, dur time.Duration) testPhase {
+	t0 := time.Now()
+	name := "ws-rt-video"
+
+	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
+	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
+	wsURL += "/v1/vault/ingest"
+
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	headers := http.Header{}
+	if auth.Header == "X-Service-Key" {
+		headers.Set("X-Service-Key", auth.Token)
+	} else {
+		headers.Set("Authorization", "Bearer "+auth.Token)
+	}
+
+	conn, _, err := dialer.Dial(wsURL, headers)
+	if err != nil {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("ws connect: %v", err)}
+	}
+	defer conn.Close()
+
+	hello := map[string]any{"uid": "cli-test", "root_id": deviceID, "lane": 10, "safe_seq": 0}
+	if err := conn.WriteJSON(hello); err != nil {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("hello: %v", err)}
+	}
+	var resume map[string]any
+	if err := conn.ReadJSON(&resume); err != nil {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("resume: %v", err)}
+	}
+	if errMsg, ok := resume["error"].(string); ok {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("server: %s", errMsg)}
+	}
+
+	now := time.Now().UnixMilli()
+	streamStart := time.Now()
+	totalBytes := 0
+
+	totalFrames := int(dur.Milliseconds()) / intervalMs
+	for i := 0; i < totalFrames; i++ {
+		frameTime := streamStart.Add(time.Duration(i) * time.Duration(intervalMs) * time.Millisecond)
+		if wait := time.Until(frameTime); wait > 0 {
+			time.Sleep(wait)
+		}
+
+		jpegData := frames[i%len(frames)]
+		rootAt := now + int64(i)*int64(intervalMs)
+		frame := buildTestFrameV2(uint64(i), rootAt, 0, 1, uint16(intervalMs), uint32(i), 1, 18, jpegData)
+		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+			return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("write frame %d: %v", i, err)}
+		}
+		totalBytes += len(jpegData)
+
+		conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		var ack map[string]any
+		conn.ReadJSON(&ack)
+		conn.SetReadDeadline(time.Time{})
+	}
+
+	return testPhase{
+		Name: name, Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%d MJPEG frames at %dms intervals (lane 10), %s", totalFrames, intervalMs, formatBytes(int64(totalBytes))),
+	}
+}
+
 func generateTestJPEGs(w, h, count int) [][]byte {
 	frames := make([][]byte, count)
 	for i := 0; i < count; i++ {
@@ -3327,6 +3396,34 @@ func phaseWaitForEntries(endpoint string, auth mediaTestAuth, deviceID string, t
 	return testPhase{
 		Name: "wait-flush", Status: "fail", Duration: ms(t0),
 		Error: fmt.Sprintf("no entries after %s", timeout),
+	}
+}
+
+func phaseWaitForVideoEntries(endpoint string, auth mediaTestAuth, deviceID string, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+	for time.Now().Before(deadline) {
+		url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1&lane=10", endpoint, deviceID)
+		req, _ := http.NewRequest("GET", url, nil)
+		auth.SetHeader(req)
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			time.Sleep(1 * time.Second)
+			continue
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		var data map[string]any
+		dec.Decode(&data)
+		if cc, ok := data["count"].(json.Number); ok {
+			v, _ := cc.Int64()
+			if v > 0 {
+				return
+			}
+		}
+		time.Sleep(1 * time.Second)
 	}
 }
 
