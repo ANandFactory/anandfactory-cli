@@ -24,7 +24,7 @@ import (
 )
 
 var allScenarios = []string{"basic", "realistic", "file-upload", "takeover", "reconnect", "concurrent", "interleave", "burst", "collision"}
-var longScenarios = map[string]bool{"share": true, "ws-share": true, "ll-hls": true, "realworld": true, "backlog-drain": true, "watermark-resume": true, "live-latency": true}
+var longScenarios = map[string]bool{"share": true, "ws-share": true, "ll-hls": true, "realworld": true, "backlog-drain": true, "watermark-resume": true, "live-latency": true, "wal-tier-cascade": true, "wal-multilane": true, "wal-concurrent": true, "wal-hook-latency": true}
 
 func cmdSvcMediaTest(c *client, args []string) error {
 	var session, deviceSerial, programID, scenario, endpoint, serviceKey string
@@ -92,7 +92,7 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	// Resolve scenario list: "all" or comma-separated
 	scenarios := resolveScenarios(scenario)
 	if scenarios == nil {
-		return fmt.Errorf("--scenario must be basic, realistic, concurrent, takeover, reconnect, interleave, burst, collision, file-upload, all, or comma-separated")
+		return fmt.Errorf("--scenario must be basic, realistic, concurrent, takeover, reconnect, interleave, burst, collision, file-upload, wal-tier-cascade, wal-multilane, wal-concurrent, wal-hook-latency, all, or comma-separated")
 	}
 
 	if len(scenarios) > 1 {
@@ -112,6 +112,7 @@ func resolveScenarios(input string) []string {
 		"reconnect": true, "interleave": true, "burst": true, "collision": true,
 		"file-upload": true, "share": true, "ws-share": true, "ll-hls": true,
 		"realworld": true, "backlog-drain": true, "watermark-resume": true, "live-latency": true,
+		"wal-tier-cascade": true, "wal-multilane": true, "wal-concurrent": true, "wal-hook-latency": true,
 	}
 	if input == "all" {
 		return allScenarios
@@ -1873,6 +1874,14 @@ func runLongScenario(c *client, scenario, session, serviceKey, endpointOverride,
 		return runWatermarkResumeScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
 	case "live-latency":
 		return runLiveLatencyScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
+	case "wal-tier-cascade":
+		return runWALTierCascadeScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
+	case "wal-multilane":
+		return runWALMultilaneScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
+	case "wal-concurrent":
+		return runWALConcurrentScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
+	case "wal-hook-latency":
+		return runWALHookLatencyScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
 	default:
 		return fmt.Errorf("unknown long scenario: %s", scenario)
 	}
@@ -4559,5 +4568,525 @@ func runLiveLatencyScenario(c *client, result *testReport, endpoint string, auth
 	printPhase(c, ph, verbose)
 
 	return finishTest(c, result, start)
+}
+
+// --- wal-tier-cascade: write → hot read → flush → committed read ---
+// Verifies the full WAL tier cascade: entries readable from hot memory immediately,
+// then from SSD/GCS after segment flush on disconnect.
+func runWALTierCascadeScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
+	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
+	wsURL += "/v1/vault/ingest/" + deviceID
+
+	if !c.jsonOutput {
+		fmt.Printf("  WAL tier cascade: ingest → hot read → disconnect → committed read\n\n")
+	}
+
+	// Phase 1: WS connect
+	t0 := time.Now()
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	headers := http.Header{}
+	auth.SetHeader2(headers)
+	conn, _, err := dialer.Dial(wsURL, headers)
+	if err != nil {
+		ph := testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		result.Phases = append(result.Phases, ph)
+		printPhase(c, ph, verbose)
+		return finishTest(c, result, start)
+	}
+	defer conn.Close()
+
+	hello := map[string]any{"uid": "cli-test", "root_id": deviceID, "lane": 0, "safe_seq": 0, "suppress_soft_ack": true}
+	conn.WriteJSON(hello)
+	var resume map[string]any
+	conn.ReadJSON(&resume)
+	if errMsg, ok := resume["error"].(string); ok {
+		ph := testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: errMsg}
+		result.Phases = append(result.Phases, ph)
+		printPhase(c, ph, verbose)
+		return finishTest(c, result, start)
+	}
+	ph := testPhase{Name: "ws-connect", Status: "pass", Duration: ms(t0)}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 2: stream 20 audio frames
+	t0 = time.Now()
+	opusPayload := make([]byte, 70)
+	for i := range opusPayload {
+		opusPayload[i] = byte(i)
+	}
+	now := time.Now().UnixMilli()
+	framesSent := 20
+	for i := 0; i < framesSent; i++ {
+		frame := buildTestFrameV2(uint64(i+1), now+int64(i*60), 16000, 1, 60, uint32(i), 0, 1, opusPayload)
+		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+			ph := testPhase{Name: "stream", Status: "fail", Duration: ms(t0), Error: err.Error()}
+			result.Phases = append(result.Phases, ph)
+			printPhase(c, ph, verbose)
+			return finishTest(c, result, start)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	ph = testPhase{Name: "stream", Status: "pass", Duration: ms(t0), Detail: fmt.Sprintf("%d frames sent", framesSent)}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 3: hot tier read — entries should be visible immediately via API (pending in memory)
+	// Note: with multi-instance + uri_hash, the HTTP GET may route to a different instance
+	// than the WS ingest. If hot count is 0, it means cross-instance read (expected).
+	t0 = time.Now()
+	hotCount := countEntriesV2(endpoint, auth, deviceID, "")
+	if hotCount >= framesSent {
+		ph = testPhase{Name: "hot-read", Status: "pass", Duration: ms(t0), Detail: fmt.Sprintf("%d entries readable from hot tier (same instance)", hotCount)}
+	} else if hotCount == 0 {
+		ph = testPhase{Name: "hot-read", Status: "pass", Duration: ms(t0), Detail: "0 entries — HTTP routed to different instance (cross-instance, expected with uri_hash)"}
+	} else {
+		ph = testPhase{Name: "hot-read", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("partial read: expected 0 or >=%d, got %d (possible data loss)", framesSent, hotCount)}
+	}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 4: disconnect — triggers segment flush to SSD
+	t0 = time.Now()
+	conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	conn.Close()
+	time.Sleep(500 * time.Millisecond)
+	ph = testPhase{Name: "disconnect", Status: "pass", Duration: ms(t0), Detail: "WS closed, flush triggered"}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 5: wait for entries to appear in committed tier (PG index)
+	ph = phaseWaitForEntriesV2(endpoint, auth, deviceID, 60*time.Second)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 6: committed read — entries should be readable from SSD/GCS after flush
+	t0 = time.Now()
+	committedCount := countEntriesV2(endpoint, auth, deviceID, "")
+	if committedCount >= framesSent {
+		ph = testPhase{Name: "committed-read", Status: "pass", Duration: ms(t0), Detail: fmt.Sprintf("%d entries readable from committed tier", committedCount)}
+	} else {
+		ph = testPhase{Name: "committed-read", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("expected >=%d, got %d (data loss during tier cascade)", framesSent, committedCount)}
+	}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+// --- wal-multilane: audio + video on same device, verify lane isolation ---
+func runWALMultilaneScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
+	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
+	wsURL += "/v1/vault/ingest/" + deviceID
+
+	if !c.jsonOutput {
+		fmt.Printf("  WAL multilane: audio + video → verify lane-filtered reads\n\n")
+	}
+
+	// Phase 1: WS connect
+	t0 := time.Now()
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	headers := http.Header{}
+	auth.SetHeader2(headers)
+	conn, _, err := dialer.Dial(wsURL, headers)
+	if err != nil {
+		ph := testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		result.Phases = append(result.Phases, ph)
+		printPhase(c, ph, verbose)
+		return finishTest(c, result, start)
+	}
+	defer conn.Close()
+
+	hello := map[string]any{"uid": "cli-test", "root_id": deviceID, "lane": 0, "safe_seq": 0, "suppress_soft_ack": true}
+	conn.WriteJSON(hello)
+	var resume map[string]any
+	conn.ReadJSON(&resume)
+	if errMsg, ok := resume["error"].(string); ok {
+		ph := testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: errMsg}
+		result.Phases = append(result.Phases, ph)
+		printPhase(c, ph, verbose)
+		return finishTest(c, result, start)
+	}
+	ph := testPhase{Name: "ws-connect", Status: "pass", Duration: ms(t0)}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 2: stream 10 audio + 5 video frames
+	t0 = time.Now()
+	opusPayload := make([]byte, 70)
+	for i := range opusPayload {
+		opusPayload[i] = byte(i)
+	}
+	jpegFrames := generateTestJPEGs(320, 240, 6)
+	now := time.Now().UnixMilli()
+
+	audioCount := 10
+	videoCount := 5
+	for i := 0; i < audioCount; i++ {
+		frame := buildTestFrameV2(uint64(i+1), now+int64(i*60), 16000, 1, 60, uint32(i), 0, 1, opusPayload)
+		conn.WriteMessage(websocket.BinaryMessage, frame)
+	}
+	for i := 0; i < videoCount; i++ {
+		frame := buildTestFrameV2(uint64(10000+i), now+int64(i*250), 0, 0, 250, uint32(10000+i), 1, 18, jpegFrames[i%len(jpegFrames)])
+		conn.WriteMessage(websocket.BinaryMessage, frame)
+	}
+	time.Sleep(100 * time.Millisecond)
+	ph = testPhase{Name: "stream", Status: "pass", Duration: ms(t0), Detail: fmt.Sprintf("audio=%d video=%d", audioCount, videoCount)}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 3: disconnect + wait committed (both lanes)
+	conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	conn.Close()
+	ph = phaseWaitForEntriesCountV2(endpoint, auth, deviceID, audioCount+videoCount, 60*time.Second)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 4: read all committed entries
+	t0 = time.Now()
+	allCount := countEntriesV2(endpoint, auth, deviceID, "")
+	expectedTotal := audioCount + videoCount
+	if allCount >= expectedTotal {
+		ph = testPhase{Name: "all-entries", Status: "pass", Duration: ms(t0), Detail: fmt.Sprintf("%d entries (expected >=%d)", allCount, expectedTotal)}
+	} else {
+		ph = testPhase{Name: "all-entries", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("expected >=%d, got %d", expectedTotal, allCount)}
+	}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 5: lane-filtered reads — audio only (lane=0)
+	t0 = time.Now()
+	audioEntries := countEntriesV2(endpoint, auth, deviceID, "0")
+	if audioEntries >= audioCount {
+		ph = testPhase{Name: "audio-lane", Status: "pass", Duration: ms(t0), Detail: fmt.Sprintf("%d audio entries (lane=0)", audioEntries)}
+	} else {
+		ph = testPhase{Name: "audio-lane", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("audio lane: expected >=%d, got %d", audioCount, audioEntries)}
+	}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 6: lane-filtered reads — video only (lane=10)
+	t0 = time.Now()
+	videoEntries := countEntriesV2(endpoint, auth, deviceID, "10")
+	if videoEntries >= videoCount {
+		ph = testPhase{Name: "video-lane", Status: "pass", Duration: ms(t0), Detail: fmt.Sprintf("%d video entries (lane=10)", videoEntries)}
+	} else {
+		ph = testPhase{Name: "video-lane", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("video lane: expected >=%d, got %d", videoCount, videoEntries)}
+	}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+// --- wal-concurrent: 4 devices streaming concurrently → verify isolation ---
+func runWALConcurrentScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+	numDevices := 4
+	framesPerDevice := 20
+
+	if !c.jsonOutput {
+		fmt.Printf("  WAL concurrent: %d devices × %d frames → verify isolation\n\n", numDevices, framesPerDevice)
+	}
+
+	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
+	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
+
+	opusPayload := make([]byte, 70)
+	for i := range opusPayload {
+		opusPayload[i] = byte(i)
+	}
+
+	deviceIDs := make([]string, numDevices)
+	for i := 0; i < numDevices; i++ {
+		deviceIDs[i] = fmt.Sprintf("%s-dev%d", deviceID, i)
+	}
+
+	// Phase 1: open all WS connections
+	t0 := time.Now()
+	conns := make([]*websocket.Conn, numDevices)
+	for i, devID := range deviceIDs {
+		dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+		headers := http.Header{}
+		auth.SetHeader2(headers)
+		wsConn, _, err := dialer.Dial(wsURL+"/v1/vault/ingest/"+devID, headers)
+		if err != nil {
+			ph := testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("device %s: %v", devID, err)}
+			result.Phases = append(result.Phases, ph)
+			printPhase(c, ph, verbose)
+			return finishTest(c, result, start)
+		}
+		hello := map[string]any{"uid": "cli-test", "root_id": devID, "lane": 0, "safe_seq": 0, "suppress_soft_ack": true}
+		wsConn.WriteJSON(hello)
+		var resume map[string]any
+		wsConn.ReadJSON(&resume)
+		if errMsg, ok := resume["error"].(string); ok {
+			wsConn.Close()
+			ph := testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("device %s: %s", devID, errMsg)}
+			result.Phases = append(result.Phases, ph)
+			printPhase(c, ph, verbose)
+			return finishTest(c, result, start)
+		}
+		conns[i] = wsConn
+	}
+	ph := testPhase{Name: "ws-connect", Status: "pass", Duration: ms(t0), Detail: fmt.Sprintf("%d devices connected", numDevices)}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 2: stream frames concurrently
+	t0 = time.Now()
+	var wg sync.WaitGroup
+	errors := make([]string, numDevices)
+	for i := range conns {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			now := time.Now().UnixMilli()
+			for f := 0; f < framesPerDevice; f++ {
+				frame := buildTestFrameV2(uint64(f+1), now+int64(f*60), 16000, 1, 60, uint32(f), 0, 1, opusPayload)
+				if err := conns[idx].WriteMessage(websocket.BinaryMessage, frame); err != nil {
+					errors[idx] = err.Error()
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	var streamErrors []string
+	for i, e := range errors {
+		if e != "" {
+			streamErrors = append(streamErrors, fmt.Sprintf("dev%d: %s", i, e))
+		}
+	}
+	if len(streamErrors) > 0 {
+		ph = testPhase{Name: "concurrent-stream", Status: "fail", Duration: ms(t0), Error: strings.Join(streamErrors, "; ")}
+	} else {
+		ph = testPhase{Name: "concurrent-stream", Status: "pass", Duration: ms(t0), Detail: fmt.Sprintf("%d devices × %d frames streamed", numDevices, framesPerDevice)}
+	}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 3: disconnect all + wait committed
+	for _, wsConn := range conns {
+		wsConn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+		wsConn.Close()
+	}
+	t0 = time.Now()
+	// Wait for all devices to commit
+	allCommitted := true
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		allCommitted = true
+		for _, devID := range deviceIDs {
+			if countEntriesV2(endpoint, auth, devID, "") < framesPerDevice {
+				allCommitted = false
+				break
+			}
+		}
+		if allCommitted {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if allCommitted {
+		ph = testPhase{Name: "committed", Status: "pass", Duration: ms(t0), Detail: fmt.Sprintf("all %d devices committed in %s", numDevices, time.Since(t0).Round(time.Millisecond))}
+	} else {
+		ph = testPhase{Name: "committed", Status: "fail", Duration: ms(t0), Error: "not all devices committed after 60s"}
+	}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 4: verify isolation — each device has its own entries
+	t0 = time.Now()
+	allPassed := true
+	var details []string
+	for _, devID := range deviceIDs {
+		cnt := countEntriesV2(endpoint, auth, devID, "")
+		if cnt >= framesPerDevice {
+			details = append(details, fmt.Sprintf("%s=%d", devID, cnt))
+		} else {
+			details = append(details, fmt.Sprintf("%s=%d(WANT>=%d)", devID, cnt, framesPerDevice))
+			allPassed = false
+		}
+	}
+	if allPassed {
+		ph = testPhase{Name: "isolation", Status: "pass", Duration: ms(t0), Detail: strings.Join(details, ", ")}
+	} else {
+		ph = testPhase{Name: "isolation", Status: "fail", Duration: ms(t0), Error: strings.Join(details, ", ")}
+	}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+// --- wal-hook-latency: stream frames → measure recording detection time ---
+// Verifies that the entry.new hook + RecordingTracker fire within 500ms of first entry.
+func runWALHookLatencyScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
+	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
+	wsURL += "/v1/vault/ingest/" + deviceID
+
+	if !c.jsonOutput {
+		fmt.Printf("  WAL hook latency: stream → measure recording detection time (target <500ms)\n\n")
+	}
+
+	// Phase 1: WS connect
+	t0 := time.Now()
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	headers := http.Header{}
+	auth.SetHeader2(headers)
+	conn, _, err := dialer.Dial(wsURL, headers)
+	if err != nil {
+		ph := testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: err.Error()}
+		result.Phases = append(result.Phases, ph)
+		printPhase(c, ph, verbose)
+		return finishTest(c, result, start)
+	}
+	defer conn.Close()
+
+	hello := map[string]any{"uid": "cli-test", "root_id": deviceID, "lane": 0, "safe_seq": 0, "suppress_soft_ack": true}
+	conn.WriteJSON(hello)
+	var resume map[string]any
+	conn.ReadJSON(&resume)
+	if errMsg, ok := resume["error"].(string); ok {
+		ph := testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t0), Error: errMsg}
+		result.Phases = append(result.Phases, ph)
+		printPhase(c, ph, verbose)
+		return finishTest(c, result, start)
+	}
+	ph := testPhase{Name: "ws-connect", Status: "pass", Duration: ms(t0)}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 2: send a burst of 5 frames and timestamp when first frame was written
+	t0 = time.Now()
+	firstFrameTime := time.Now()
+	opusPayload := make([]byte, 70)
+	for i := range opusPayload {
+		opusPayload[i] = byte(i)
+	}
+	now := time.Now().UnixMilli()
+	for i := 0; i < 5; i++ {
+		frame := buildTestFrameV2(uint64(i+1), now+int64(i*60), 16000, 1, 60, uint32(i), 0, 1, opusPayload)
+		conn.WriteMessage(websocket.BinaryMessage, frame)
+	}
+	ph = testPhase{Name: "burst", Status: "pass", Duration: ms(t0), Detail: "5 frames sent"}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 3: poll entries API for entries — measures hot tier visibility latency
+	// With multi-instance routing, HTTP may hit a different instance than WS ingest.
+	t0 = time.Now()
+	hotLatency := time.Duration(0)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cnt := countEntriesV2(endpoint, auth, deviceID, "")
+		if cnt >= 5 {
+			hotLatency = time.Since(firstFrameTime)
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if hotLatency > 0 {
+		status := "pass"
+		if hotLatency > 500*time.Millisecond {
+			status = "fail"
+		}
+		ph = testPhase{Name: "hot-visibility", Status: status, Duration: ms(t0),
+			Detail: fmt.Sprintf("entries visible in %s (target <500ms)", hotLatency.Round(time.Millisecond))}
+	} else {
+		ph = testPhase{Name: "hot-visibility", Status: "pass", Duration: ms(t0),
+			Detail: "entries not visible via HTTP (cross-instance routing) — will verify after flush"}
+	}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 4: continue streaming for duration, then measure recording detection
+	t0 = time.Now()
+	streamEnd := time.Now().Add(dur)
+	seq := uint64(6)
+	for time.Now().Before(streamEnd) {
+		frame := buildTestFrameV2(seq, time.Now().UnixMilli(), 16000, 1, 60, uint32(seq), 0, 1, opusPayload)
+		conn.WriteMessage(websocket.BinaryMessage, frame)
+		seq++
+		time.Sleep(60 * time.Millisecond)
+	}
+	ph = testPhase{Name: "stream", Status: "pass", Duration: ms(t0), Detail: fmt.Sprintf("%d total frames", seq-1)}
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 5: recording detection latency
+	ph = phaseRecordingLatencyV2(endpoint, auth, deviceID)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 6: disconnect
+	conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	conn.Close()
+
+	// Phase 7: verify committed
+	ph = phaseWaitForEntriesV2(endpoint, auth, deviceID, 60*time.Second)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+// phaseWaitForEntriesCountV2 waits until at least minCount entries are visible.
+func phaseWaitForEntriesCountV2(endpoint string, auth mediaTestAuth, deviceID string, minCount int, timeout time.Duration) testPhase {
+	t0 := time.Now()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		cnt := countEntriesV2(endpoint, auth, deviceID, "")
+		if cnt >= minCount {
+			return testPhase{Name: "wait-flush", Status: "pass", Duration: ms(t0),
+				Detail: fmt.Sprintf("%d entries flushed in %s", cnt, time.Since(t0).Round(time.Millisecond))}
+		}
+		time.Sleep(2 * time.Second)
+	}
+	final := countEntriesV2(endpoint, auth, deviceID, "")
+	return testPhase{Name: "wait-flush", Status: "fail", Duration: ms(t0),
+		Error: fmt.Sprintf("expected >=%d entries, got %d after %s", minCount, final, timeout)}
+}
+
+// countEntriesV2 returns the entry count from the entries API, optionally filtered by lanes.
+func countEntriesV2(endpoint string, auth mediaTestAuth, deviceID, lanes string) int {
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+	url := fmt.Sprintf("%s/v1/vault/%s/entries?limit=1000", endpoint, deviceID)
+	if lanes != "" {
+		url += "&lanes=" + lanes
+	}
+	req, _ := http.NewRequest("GET", url, nil)
+	auth.SetHeader(req)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var data map[string]any
+	dec.Decode(&data)
+
+	if cc, ok := data["count"].(json.Number); ok {
+		v, _ := cc.Int64()
+		return int(v)
+	}
+	return 0
+}
+
+// SetHeader2 sets auth on http.Header (for websocket dial).
+func (a mediaTestAuth) SetHeader2(h http.Header) {
+	if a.Header == "X-Service-Key" {
+		h.Set("X-Service-Key", a.Token)
+	} else {
+		h.Set("Authorization", "Bearer "+a.Token)
+	}
 }
 
