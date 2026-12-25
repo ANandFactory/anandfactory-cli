@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -2011,7 +2014,7 @@ func generateVideoFFmpeg(dur time.Duration) ([]byte, error) {
 	secs := fmt.Sprintf("%.1f", dur.Seconds())
 	cmd := exec.Command("ffmpeg",
 		"-f", "lavfi",
-		"-i", fmt.Sprintf("testsrc2=size=320x240:rate=10:duration=%s,drawtext=text='%%{pts\\:hms}':fontsize=36:fontcolor=white:x=10:y=10:box=1:boxcolor=black@0.5:boxborderw=5", secs),
+		"-i", fmt.Sprintf("testsrc2=size=320x240:rate=10:duration=%s", secs),
 		"-f", "lavfi",
 		"-i", fmt.Sprintf("sine=frequency=440:duration=%s:sample_rate=16000", secs),
 		"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
@@ -2066,45 +2069,32 @@ func phaseHLSVerify(endpoint string, auth mediaTestAuth, deviceID string, expect
 	}
 }
 
-func phaseHLSDecode(endpoint string, auth mediaTestAuth, deviceID string, expectedDur time.Duration) testPhase {
-	t0 := time.Now()
-
+func hlsDownloadStream(endpoint string, auth mediaTestAuth, deviceID, source string) (tmpPath string, segCount int, totalBytes int, err error) {
 	httpClient := &http.Client{Timeout: 60 * time.Second}
 
-	// 1. Fetch playlist
-	playlistURL := fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", endpoint, deviceID)
+	sourceQ := ""
+	if source != "" {
+		sourceQ = "?source=" + source
+	}
+
+	playlistURL := fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8%s", endpoint, deviceID, sourceQ)
 	req, _ := http.NewRequest("GET", playlistURL, nil)
 	auth.SetHeader(req)
-	pResp, err := httpClient.Do(req)
-	if err != nil {
-		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist: %v", err)}
+	pResp, pErr := httpClient.Do(req)
+	if pErr != nil {
+		return "", 0, 0, fmt.Errorf("playlist: %v", pErr)
 	}
 	pBody, _ := io.ReadAll(pResp.Body)
 	pResp.Body.Close()
 	if pResp.StatusCode != 200 {
-		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist HTTP %d", pResp.StatusCode)}
+		return "", 0, 0, fmt.Errorf("playlist HTTP %d", pResp.StatusCode)
 	}
 	playlist := string(pBody)
 
-	// 2. Download init.mp4
-	initURL := fmt.Sprintf("%s/v1/media/%s/hls/init.mp4", endpoint, deviceID)
-	req, _ = http.NewRequest("GET", initURL, nil)
-	auth.SetHeader(req)
-	iResp, err := httpClient.Do(req)
-	if err != nil {
-		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("init: %v", err)}
-	}
-	initData, _ := io.ReadAll(iResp.Body)
-	iResp.Body.Close()
-	if iResp.StatusCode != 200 || len(initData) < 50 {
-		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("init HTTP %d (%d bytes)", iResp.StatusCode, len(initData))}
-	}
-
-	// 3. Download all segments (vault direct or CDN)
-	var stream bytes.Buffer
-	stream.Write(initData)
-	segCount := 0
-	totalSegBytes := 0
+	// Download segments first (for video, first segment triggers encode + GCS
+	// write, which makes init.mp4 available — init needs a cached segment to
+	// extract codec parameters from).
+	var segBufs [][]byte
 	for _, line := range strings.Split(playlist, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -2118,7 +2108,7 @@ func phaseHLSDecode(endpoint string, auth mediaTestAuth, deviceID string, expect
 			if idx := strings.Index(segPath, "?"); idx >= 0 {
 				segPath = segPath[:idx]
 			}
-			segURL = fmt.Sprintf("%s/v1/media/%s/hls/%s", endpoint, deviceID, segPath)
+			segURL = fmt.Sprintf("%s/v1/media/%s/hls/%s%s", endpoint, deviceID, segPath, sourceQ)
 		} else {
 			continue
 		}
@@ -2128,38 +2118,67 @@ func phaseHLSDecode(endpoint string, auth mediaTestAuth, deviceID string, expect
 		}
 		sResp, sErr := httpClient.Do(req)
 		if sErr != nil {
-			return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("seg %d: %v", segCount+1, sErr)}
+			return "", 0, 0, fmt.Errorf("seg %d: %v", segCount+1, sErr)
 		}
 		segData, _ := io.ReadAll(sResp.Body)
 		sResp.Body.Close()
 		if sResp.StatusCode != 200 {
-			return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("seg %d HTTP %d (%d bytes)", segCount+1, sResp.StatusCode, len(segData))}
+			return "", 0, 0, fmt.Errorf("seg %d HTTP %d (%d bytes)", segCount+1, sResp.StatusCode, len(segData))
 		}
-		stream.Write(segData)
+		segBufs = append(segBufs, segData)
 		segCount++
-		totalSegBytes += len(segData)
+		totalBytes += len(segData)
 	}
 	if segCount == 0 {
-		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: "no segments downloaded"}
+		return "", 0, 0, fmt.Errorf("no segments downloaded")
 	}
 
-	// 4. Write to temp file and probe with ffprobe
-	tmpFile, err := os.CreateTemp("", "hls-decode-*.mp4")
-	if err != nil {
-		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("tmpfile: %v", err)}
+	// Now fetch init.mp4 (safe — segments triggered encode + GCS write)
+	initURL := fmt.Sprintf("%s/v1/media/%s/hls/init.mp4%s", endpoint, deviceID, sourceQ)
+	req, _ = http.NewRequest("GET", initURL, nil)
+	auth.SetHeader(req)
+	iResp, iErr := httpClient.Do(req)
+	if iErr != nil {
+		return "", 0, 0, fmt.Errorf("init: %v", iErr)
+	}
+	initData, _ := io.ReadAll(iResp.Body)
+	iResp.Body.Close()
+	if iResp.StatusCode != 200 || len(initData) < 50 {
+		return "", 0, 0, fmt.Errorf("init HTTP %d (%d bytes)", iResp.StatusCode, len(initData))
+	}
+
+	// Assemble: init + segments
+	var stream bytes.Buffer
+	stream.Write(initData)
+	for _, seg := range segBufs {
+		stream.Write(seg)
+	}
+
+	tmpFile, fErr := os.CreateTemp("", "hls-decode-*.mp4")
+	if fErr != nil {
+		return "", 0, 0, fmt.Errorf("tmpfile: %v", fErr)
 	}
 	tmpFile.Write(stream.Bytes())
 	tmpFile.Close()
-	defer os.Remove(tmpFile.Name())
+	return tmpFile.Name(), segCount, totalBytes, nil
+}
 
-	// 5. ffprobe: check codec, duration, frames
+func phaseHLSDecode(endpoint string, auth mediaTestAuth, deviceID string, expectedDur time.Duration) testPhase {
+	t0 := time.Now()
+
+	tmpPath, segCount, totalBytes, err := hlsDownloadStream(endpoint, auth, deviceID, "")
+	if err != nil {
+		return testPhase{Name: "hls-decode", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer os.Remove(tmpPath)
+
 	probeCmd := exec.Command("ffprobe",
 		"-v", "error",
 		"-select_streams", "a:0",
 		"-show_entries", "stream=codec_name,sample_rate,channels,nb_read_frames,duration",
 		"-count_frames",
 		"-of", "json",
-		tmpFile.Name(),
+		tmpPath,
 	)
 	probeOut, probeErr := probeCmd.CombinedOutput()
 
@@ -2186,7 +2205,6 @@ func phaseHLSDecode(endpoint string, auth mediaTestAuth, deviceID string, expect
 	frames, _ := strconv.Atoi(s.NbReadFrames)
 	dur, _ := strconv.ParseFloat(s.Duration, 64)
 
-	// 6. Validate
 	var issues []string
 	if s.CodecName != "opus" && s.CodecName != "aac" && s.CodecName != "pcm_s16le" {
 		issues = append(issues, fmt.Sprintf("unexpected codec: %s", s.CodecName))
@@ -2209,7 +2227,76 @@ func phaseHLSDecode(endpoint string, auth mediaTestAuth, deviceID string, expect
 	return testPhase{
 		Name: "hls-decode", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%s %dch %sHz, %d frames, %.1fs decoded from %d segments (%s)",
-			s.CodecName, s.Channels, s.SampleRate, frames, dur, segCount, formatBytes(int64(totalSegBytes))),
+			s.CodecName, s.Channels, s.SampleRate, frames, dur, segCount, formatBytes(int64(totalBytes))),
+	}
+}
+
+func phaseHLSVideoDecode(endpoint string, auth mediaTestAuth, deviceID string, expectedDur time.Duration) testPhase {
+	t0 := time.Now()
+
+	tmpPath, segCount, totalBytes, err := hlsDownloadStream(endpoint, auth, deviceID, "lane10")
+	if err != nil {
+		return testPhase{Name: "hls-video-decode", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer os.Remove(tmpPath)
+
+	probeCmd := exec.Command("ffprobe",
+		"-v", "error",
+		"-select_streams", "v:0",
+		"-show_entries", "stream=codec_name,width,height,nb_read_frames,duration,r_frame_rate",
+		"-count_frames",
+		"-of", "json",
+		tmpPath,
+	)
+	probeOut, probeErr := probeCmd.CombinedOutput()
+
+	var probeResult struct {
+		Streams []struct {
+			CodecName    string `json:"codec_name"`
+			Width        int    `json:"width"`
+			Height       int    `json:"height"`
+			NbReadFrames string `json:"nb_read_frames"`
+			Duration     string `json:"duration"`
+			RFrameRate   string `json:"r_frame_rate"`
+		} `json:"streams"`
+	}
+
+	if probeErr != nil {
+		return testPhase{Name: "hls-video-decode", Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("ffprobe failed: %v — %s", probeErr, string(probeOut))}
+	}
+	if err := json.Unmarshal(probeOut, &probeResult); err != nil || len(probeResult.Streams) == 0 {
+		return testPhase{Name: "hls-video-decode", Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("ffprobe: no video stream found (output: %s)", string(probeOut))}
+	}
+
+	s := probeResult.Streams[0]
+	frames, _ := strconv.Atoi(s.NbReadFrames)
+	dur, _ := strconv.ParseFloat(s.Duration, 64)
+
+	var issues []string
+	if s.CodecName != "mjpeg" && s.CodecName != "h264" && s.CodecName != "hevc" && s.CodecName != "vp9" {
+		issues = append(issues, fmt.Sprintf("unexpected codec: %s", s.CodecName))
+	}
+	if frames == 0 {
+		issues = append(issues, "0 decoded frames")
+	}
+	if s.Width == 0 || s.Height == 0 {
+		issues = append(issues, fmt.Sprintf("invalid resolution: %dx%d", s.Width, s.Height))
+	}
+	if dur < 0.01 {
+		issues = append(issues, fmt.Sprintf("duration too short: %.3fs", dur))
+	}
+
+	if len(issues) > 0 {
+		return testPhase{Name: "hls-video-decode", Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("decode issues: %s (codec=%s %dx%d frames=%d dur=%.3fs)", strings.Join(issues, "; "), s.CodecName, s.Width, s.Height, frames, dur)}
+	}
+
+	return testPhase{
+		Name: "hls-video-decode", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%s %dx%d, %d frames, %.1fs, %s decoded from %d segments (%s)",
+			s.CodecName, s.Width, s.Height, frames, dur, s.RFrameRate, segCount, formatBytes(int64(totalBytes))),
 	}
 }
 
@@ -2571,6 +2658,16 @@ func runLLHLSScenario(c *client, result *testReport, endpoint string, auth media
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
+	// Phase 9: Decode verification — audio via share
+	ph = phaseShareDecode(platformURL, shareToken, "", "share-audio-decode", dur)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 10: Decode verification — video via share
+	ph = phaseShareDecode(platformURL, shareToken, "lane10", "share-video-decode", dur)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
 	publicPlatform := platformURL
 	if strings.Contains(publicPlatform, "localhost") || strings.Contains(publicPlatform, "127.0.0.1") {
 		publicPlatform = "https://platform.anandfactory.com"
@@ -2584,6 +2681,188 @@ func runLLHLSScenario(c *client, result *testReport, endpoint string, auth media
 	}
 
 	return finishTest(c, result, start)
+}
+
+func phaseShareDecode(platformURL, shareToken, source, name string, expectedDur time.Duration) testPhase {
+	t0 := time.Now()
+	httpClient := &http.Client{Timeout: 60 * time.Second}
+
+	sourceQ := ""
+	if source != "" {
+		sourceQ = "?source=" + source
+	}
+
+	// Fetch playlist via share (no auth)
+	playlistURL := fmt.Sprintf("%s/share/%s/playlist.m3u8%s", platformURL, shareToken, sourceQ)
+	pResp, err := httpClient.Get(playlistURL)
+	if err != nil {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist: %v", err)}
+	}
+	pBody, _ := io.ReadAll(pResp.Body)
+	pResp.Body.Close()
+	if pResp.StatusCode != 200 {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("playlist HTTP %d", pResp.StatusCode)}
+	}
+	playlist := string(pBody)
+
+	// Download segments first (triggers encode + GCS write for video init)
+	var segBufs [][]byte
+	segCount := 0
+	totalBytes := 0
+	for _, line := range strings.Split(playlist, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		var segURL string
+		if strings.HasPrefix(line, "http") {
+			segURL = line
+		} else if strings.HasPrefix(line, "/share/") {
+			// Absolute path from share playlist
+			path := line
+			if idx := strings.Index(path, "?"); idx >= 0 {
+				path = path[:idx]
+			}
+			segURL = platformURL + path
+		} else if strings.HasPrefix(line, "seg/") {
+			segPath := line
+			if idx := strings.Index(segPath, "?"); idx >= 0 {
+				segPath = segPath[:idx]
+			}
+			segURL = fmt.Sprintf("%s/share/%s/hls/%s%s", platformURL, shareToken, segPath, sourceQ)
+		} else {
+			continue
+		}
+		sResp, sErr := httpClient.Get(segURL)
+		if sErr != nil {
+			return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("seg %d: %v", segCount+1, sErr)}
+		}
+		segData, _ := io.ReadAll(sResp.Body)
+		sResp.Body.Close()
+		if sResp.StatusCode != 200 {
+			return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("seg %d HTTP %d (%d bytes)", segCount+1, sResp.StatusCode, len(segData))}
+		}
+		segBufs = append(segBufs, segData)
+		segCount++
+		totalBytes += len(segData)
+	}
+	if segCount == 0 {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: "no segments in playlist"}
+	}
+
+	// Download init.mp4 via share (after segments so video init is available)
+	// Try EXT-X-MAP URI first (may be absolute path)
+	initURL := ""
+	for _, line := range strings.Split(playlist, "\n") {
+		if strings.Contains(line, "EXT-X-MAP:URI=") {
+			uri := line[strings.Index(line, "URI=\"")+5:]
+			if idx := strings.Index(uri, "\""); idx > 0 {
+				uri = uri[:idx]
+			}
+			if strings.HasPrefix(uri, "/") {
+				initURL = platformURL + uri
+			} else if strings.HasPrefix(uri, "http") {
+				initURL = uri
+			}
+			break
+		}
+	}
+	if initURL == "" {
+		initURL = fmt.Sprintf("%s/share/%s/init.mp4%s", platformURL, shareToken, sourceQ)
+	}
+	if source != "" && !strings.Contains(initURL, "source=") {
+		if strings.Contains(initURL, "?") {
+			initURL += "&source=" + source
+		} else {
+			initURL += "?source=" + source
+		}
+	}
+	iResp, iErr := httpClient.Get(initURL)
+	if iErr != nil {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("init: %v", iErr)}
+	}
+	initData, _ := io.ReadAll(iResp.Body)
+	iResp.Body.Close()
+	if iResp.StatusCode != 200 || len(initData) < 50 {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("init HTTP %d (%d bytes)", iResp.StatusCode, len(initData))}
+	}
+
+	var stream bytes.Buffer
+	stream.Write(initData)
+	for _, seg := range segBufs {
+		stream.Write(seg)
+	}
+
+	tmpFile, fErr := os.CreateTemp("", "share-decode-*.mp4")
+	if fErr != nil {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: fmt.Sprintf("tmpfile: %v", fErr)}
+	}
+	tmpFile.Write(stream.Bytes())
+	tmpFile.Close()
+	defer os.Remove(tmpFile.Name())
+
+	// Probe: auto-detect stream type based on source
+	selectStream := "a:0"
+	if source == "lane10" {
+		selectStream = "v:0"
+	}
+	probeCmd := exec.Command("ffprobe",
+		"-v", "error",
+		"-select_streams", selectStream,
+		"-show_entries", "stream=codec_name,sample_rate,channels,width,height,nb_read_frames,duration,r_frame_rate",
+		"-count_frames",
+		"-of", "json",
+		tmpFile.Name(),
+	)
+	probeOut, probeErr := probeCmd.CombinedOutput()
+
+	var probeResult struct {
+		Streams []struct {
+			CodecName    string `json:"codec_name"`
+			SampleRate   string `json:"sample_rate"`
+			Channels     int    `json:"channels"`
+			Width        int    `json:"width"`
+			Height       int    `json:"height"`
+			NbReadFrames string `json:"nb_read_frames"`
+			Duration     string `json:"duration"`
+			RFrameRate   string `json:"r_frame_rate"`
+		} `json:"streams"`
+	}
+
+	if probeErr != nil {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("ffprobe: %v — %s", probeErr, string(probeOut))}
+	}
+	if err := json.Unmarshal(probeOut, &probeResult); err != nil || len(probeResult.Streams) == 0 {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("ffprobe: no stream found (output: %s)", string(probeOut))}
+	}
+
+	s := probeResult.Streams[0]
+	frames, _ := strconv.Atoi(s.NbReadFrames)
+	dur, _ := strconv.ParseFloat(s.Duration, 64)
+
+	var issues []string
+	if frames == 0 {
+		issues = append(issues, "0 decoded frames")
+	}
+	if dur < 0.01 {
+		issues = append(issues, fmt.Sprintf("duration too short: %.3fs", dur))
+	}
+
+	if len(issues) > 0 {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("decode issues: %s (codec=%s frames=%d dur=%.3fs)", strings.Join(issues, "; "), s.CodecName, frames, dur)}
+	}
+
+	if source == "lane10" {
+		return testPhase{Name: name, Status: "pass", Duration: ms(t0),
+			Detail: fmt.Sprintf("%s %dx%d, %d frames, %.1fs from %d segments (%s) via share",
+				s.CodecName, s.Width, s.Height, frames, dur, segCount, formatBytes(int64(totalBytes)))}
+	}
+	return testPhase{Name: name, Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%s %dch %sHz, %d frames, %.1fs from %d segments (%s) via share",
+			s.CodecName, s.Channels, s.SampleRate, frames, dur, segCount, formatBytes(int64(totalBytes)))}
 }
 
 func phaseLLPlaylistLive(platformURL, token string, expectParts bool) testPhase {
@@ -2741,7 +3020,7 @@ func phaseGenerateAV(dur time.Duration) ([]byte, []byte, testPhase) {
 	tmp := fmt.Sprintf("/tmp/media-test-h264-%d.h264", time.Now().UnixNano())
 	videoCmd := exec.Command("ffmpeg",
 		"-f", "lavfi",
-		"-i", fmt.Sprintf("testsrc2=size=320x240:rate=10:duration=%s,drawtext=text='%%{pts\\:hms}':fontsize=36:fontcolor=white:x=10:y=10:box=1:boxcolor=black@0.5:boxborderw=5", secs),
+		"-i", fmt.Sprintf("testsrc2=size=320x240:rate=10:duration=%s", secs),
 		"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
 		"-bsf:v", "h264_mp4toannexb",
 		"-f", "h264",
@@ -2986,6 +3265,25 @@ func buildTestFrameV2Flags(chunkSeq uint64, rootAt int64, sampleRate uint16, cha
 	binary.LittleEndian.PutUint32(buf[1:5], crc)
 
 	return buf
+}
+
+func generateTestJPEGs(w, h, count int) [][]byte {
+	frames := make([][]byte, count)
+	for i := 0; i < count; i++ {
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		r := uint8((i * 37) % 256)
+		g := uint8((i * 73) % 256)
+		b := uint8((i * 113) % 256)
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				img.SetRGBA(x, y, color.RGBA{R: r, G: g, B: b, A: 255})
+			}
+		}
+		var buf bytes.Buffer
+		jpeg.Encode(&buf, img, &jpeg.Options{Quality: 50})
+		frames[i] = buf.Bytes()
+	}
+	return frames
 }
 
 func phaseWaitForEntries(endpoint string, auth mediaTestAuth, deviceID string, timeout time.Duration) testPhase {
@@ -3442,10 +3740,13 @@ func runRealworldScenario(c *client, result *testReport, endpoint string, auth m
 	for i := range opusPayload {
 		opusPayload[i] = byte(i)
 	}
-	jpegPayload := make([]byte, 12000)
-	for i := range jpegPayload {
-		jpegPayload[i] = byte(i % 256)
+
+	// Generate real JPEG frames for video
+	totalVideoFrames := int(dur.Seconds()) * 1000 / videoIntervalMs
+	if totalVideoFrames < 1 {
+		totalVideoFrames = 1
 	}
+	jpegFrames := generateTestJPEGs(320, 240, totalVideoFrames+5)
 
 	var latencies []float64
 	audioSeq := uint64(1)
@@ -3494,7 +3795,8 @@ func runRealworldScenario(c *client, result *testReport, endpoint string, auth m
 		// Send video frame if due
 		if time.Now().After(nextVideoAt) || time.Now().Equal(nextVideoAt) {
 			rootAt := now
-			frame := buildTestFrameV2(videoSeq, rootAt, 0, 0, 100, uint32(videoSeq), 1, 2, jpegPayload) // mediaType=1 (video), codec=2 (jpeg)
+			jpegIdx := videoFramesSent % len(jpegFrames)
+			frame := buildTestFrameV2(videoSeq, rootAt, 0, 0, uint16(videoIntervalMs), uint32(videoSeq), 1, 18, jpegFrames[jpegIdx]) // mediaType=1 (video), codec=18 (MJPEG)
 			sendT := time.Now()
 			if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
 				break
@@ -3548,7 +3850,11 @@ drained:
 	}
 
 	audioKBs := float64(audioFramesSent*len(opusPayload)) / 1024 / elapsed.Seconds()
-	videoKBs := float64(videoFramesSent*len(jpegPayload)) / 1024 / elapsed.Seconds()
+	avgJPEGSize := 0
+	if len(jpegFrames) > 0 {
+		avgJPEGSize = len(jpegFrames[0])
+	}
+	videoKBs := float64(videoFramesSent*avgJPEGSize) / 1024 / elapsed.Seconds()
 
 	ph = testPhase{Name: "mixed-stream", Status: "pass", Duration: ms(t0),
 		Detail: fmt.Sprintf("%d frames (audio=%d video=%d) in %s, %.1f fps, %d durable_acks, write latency p50=%.0fus p95=%.0fus p99=%.0fus, throughput audio=%.1fKB/s video=%.1fKB/s",
@@ -3576,6 +3882,11 @@ drained:
 
 	// Phase 7: HLS decode — verify real audio frames render
 	ph = phaseHLSDecode(endpoint, auth, deviceID, dur)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 8: HLS video decode — verify real video frames render
+	ph = phaseHLSVideoDecode(endpoint, auth, deviceID, dur)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
 
