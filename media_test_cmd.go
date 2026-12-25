@@ -825,7 +825,7 @@ func phaseWSOpenWithMarker(name, endpoint, token, deviceID string, seqStart uint
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest"
+	wsURL += "/v1/vault/ingest/" + deviceID
 
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	headers := http.Header{}
@@ -1043,7 +1043,7 @@ func phaseWSOpen(name, endpoint, token, deviceID string, seqStart uint64, frames
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest"
+	wsURL += "/v1/vault/ingest/" + deviceID
 
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	headers := http.Header{}
@@ -1319,7 +1319,7 @@ func phaseRecord(name, endpoint, token, deviceID string, seqStart uint64, frames
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest"
+	wsURL += "/v1/vault/ingest/" + deviceID
 
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	headers := http.Header{}
@@ -3057,7 +3057,7 @@ func phaseWSStream(endpoint string, auth mediaTestAuth, deviceID string, lane in
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest"
+	wsURL += "/v1/vault/ingest/" + deviceID
 
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	headers := http.Header{}
@@ -3160,7 +3160,7 @@ func phaseWSStreamRealtime(endpoint string, auth mediaTestAuth, deviceID string,
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest"
+	wsURL += "/v1/vault/ingest/" + deviceID
 
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	headers := http.Header{}
@@ -3277,7 +3277,7 @@ func phaseWSStreamMJPEG(endpoint string, auth mediaTestAuth, deviceID string, fr
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest"
+	wsURL += "/v1/vault/ingest/" + deviceID
 
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	headers := http.Header{}
@@ -3785,7 +3785,7 @@ func runRealworldScenario(c *client, result *testReport, endpoint string, auth m
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest"
+	wsURL += "/v1/vault/ingest/" + deviceID
 
 	t0 := time.Now()
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
@@ -4047,7 +4047,7 @@ func runBacklogDrainScenario(c *client, result *testReport, endpoint string, aut
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest"
+	wsURL += "/v1/vault/ingest/" + deviceID
 
 	opusPayload := make([]byte, 70)
 	for i := range opusPayload {
@@ -4271,7 +4271,7 @@ func runWatermarkResumeScenario(c *client, result *testReport, endpoint string, 
 
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest"
+	wsURL += "/v1/vault/ingest/" + deviceID
 
 	makeConn := func(name string) (*websocket.Conn, uint64, testPhase) {
 		t0 := time.Now()
@@ -4449,7 +4449,7 @@ func runLiveLatencyScenario(c *client, result *testReport, endpoint string, auth
 	// Phase 2: open WS and start streaming
 	wsURL := strings.Replace(endpoint, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest"
+	wsURL += "/v1/vault/ingest/" + deviceID
 
 	t0 = time.Now()
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
