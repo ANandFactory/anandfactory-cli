@@ -454,7 +454,7 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "orgs":
 		if len(args) == 0 {
-			return fmt.Errorf("subcommand required: list, create, get, update, regen, logo, delete, manufacturers")
+			return fmt.Errorf("subcommand required: list, create, get, update, regen, logo, delete, manufacturers, storage")
 		}
 		switch args[0] {
 		case "list", "ls":
@@ -484,6 +484,22 @@ func dispatch(c *client, cmd string, args []string) error {
 				return cmdOrgMfgRemove(c, args[2:])
 			default:
 				return fmt.Errorf("unknown subcommand: orgs manufacturers %s", args[1])
+			}
+		case "storage":
+			if len(args) < 2 {
+				return fmt.Errorf("subcommand required: get, set, delete, test")
+			}
+			switch args[1] {
+			case "get":
+				return cmdOrgStorageGet(c, args[2:])
+			case "set":
+				return cmdOrgStorageSet(c, args[2:])
+			case "delete", "rm":
+				return cmdOrgStorageDelete(c, args[2:])
+			case "test":
+				return cmdOrgStorageTest(c, args[2:])
+			default:
+				return fmt.Errorf("unknown subcommand: orgs storage %s", args[1])
 			}
 		default:
 			return fmt.Errorf("unknown subcommand: orgs %s", args[0])
@@ -3124,6 +3140,107 @@ func cmdOrgMfgRemove(c *client, args []string) error {
 		return err
 	}
 	c.printResult(data)
+	return nil
+}
+
+// --- Org Storage ---
+
+func cmdOrgStorageGet(c *client, args []string) error {
+	id, err := needArg(args, 0, "org ID")
+	if err != nil {
+		return fmt.Errorf("usage: orgs storage get <org_id>")
+	}
+	cfg, err := c.sdk.GetOrgStorage(c.ctx(), id)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(cfg)
+		return nil
+	}
+	if !cfg.Configured {
+		fmt.Println("No storage configuration found for this org.")
+		return nil
+	}
+	fmt.Printf("Provider:   %s\n", cfg.Provider)
+	fmt.Printf("Bucket:     %s\n", cfg.Bucket)
+	if cfg.Region != "" {
+		fmt.Printf("Region:     %s\n", cfg.Region)
+	}
+	if cfg.CDNURL != "" {
+		fmt.Printf("CDN URL:    %s\n", cfg.CDNURL)
+	}
+	fmt.Printf("Status:     %s\n", cfg.Status)
+	fmt.Printf("Created:    %s\n", cfg.CreatedAt)
+	fmt.Printf("Updated:    %s\n", cfg.UpdatedAt)
+	return nil
+}
+
+func cmdOrgStorageSet(c *client, args []string) error {
+	id, err := needArg(args, 0, "org ID")
+	if err != nil {
+		return fmt.Errorf("usage: orgs storage set <org_id> --provider <gcs|s3> --bucket <name> [--region <r>] [--cdn-url <url>] [--gcs-credentials <json>] [--s3-access-key <k>] [--s3-secret-key <k>]")
+	}
+	req := anandfactory.OrgStorageSetRequest{
+		Provider:       flagVal(os.Args, "--provider"),
+		Bucket:         flagVal(os.Args, "--bucket"),
+		Region:         flagVal(os.Args, "--region"),
+		CDNURL:         flagVal(os.Args, "--cdn-url"),
+		CDNSignKey:     flagVal(os.Args, "--cdn-sign-key"),
+		GCSCredentials: flagVal(os.Args, "--gcs-credentials"),
+		S3AccessKey:    flagVal(os.Args, "--s3-access-key"),
+		S3SecretKey:    flagVal(os.Args, "--s3-secret-key"),
+	}
+	if req.Provider == "" || req.Bucket == "" {
+		return fmt.Errorf("--provider and --bucket are required")
+	}
+	if c.dryRun {
+		data, _ := c.dryRunResult("PUT", "/orgs/"+id+"/storage", req)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.SetOrgStorage(c.ctx(), id, req); err != nil {
+		return err
+	}
+	fmt.Println("Storage configuration saved.")
+	return nil
+}
+
+func cmdOrgStorageDelete(c *client, args []string) error {
+	id, err := needArg(args, 0, "org ID")
+	if err != nil {
+		return fmt.Errorf("usage: orgs storage delete <org_id>")
+	}
+	if c.dryRun {
+		data, _ := c.dryRunResult("DELETE", "/orgs/"+id+"/storage", nil)
+		c.printResult(data)
+		return nil
+	}
+	if err := c.sdk.DeleteOrgStorage(c.ctx(), id); err != nil {
+		return err
+	}
+	fmt.Println("Storage configuration removed.")
+	return nil
+}
+
+func cmdOrgStorageTest(c *client, args []string) error {
+	id, err := needArg(args, 0, "org ID")
+	if err != nil {
+		return fmt.Errorf("usage: orgs storage test <org_id>")
+	}
+	result, err := c.sdk.TestOrgStorage(c.ctx(), id)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(result)
+		return nil
+	}
+	if result.Status == "pass" {
+		fmt.Println("Connection test passed.")
+	} else {
+		fmt.Printf("Connection test failed: %s\n", result.Error)
+	}
 	return nil
 }
 
