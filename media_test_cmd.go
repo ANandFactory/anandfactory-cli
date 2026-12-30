@@ -24,7 +24,7 @@ import (
 )
 
 var allScenarios = []string{"basic", "realistic", "file-upload", "takeover", "reconnect", "concurrent", "interleave", "burst", "collision"}
-var longScenarios = map[string]bool{"share": true, "ws-share": true, "ll-hls": true, "realworld": true, "backlog-drain": true, "watermark-resume": true, "live-latency": true, "wal-tier-cascade": true, "wal-multilane": true, "wal-concurrent": true, "wal-hook-latency": true, "hls-video-content": true}
+var longScenarios = map[string]bool{"share": true, "ws-share": true, "ll-hls": true, "realworld": true, "backlog-drain": true, "watermark-resume": true, "live-latency": true, "wal-tier-cascade": true, "wal-multilane": true, "wal-concurrent": true, "wal-hook-latency": true, "hls-video-content": true, "thumbnail": true}
 
 func cmdSvcMediaTest(c *client, args []string) error {
 	var session, deviceSerial, programID, scenario, endpoint, serviceKey string
@@ -92,7 +92,7 @@ func cmdSvcMediaTest(c *client, args []string) error {
 	// Resolve scenario list: "all" or comma-separated
 	scenarios := resolveScenarios(scenario)
 	if scenarios == nil {
-		return fmt.Errorf("--scenario must be basic, realistic, concurrent, takeover, reconnect, interleave, burst, collision, file-upload, wal-tier-cascade, wal-multilane, wal-concurrent, wal-hook-latency, all, or comma-separated")
+		return fmt.Errorf("--scenario must be basic, realistic, concurrent, takeover, reconnect, interleave, burst, collision, file-upload, thumbnail, wal-tier-cascade, wal-multilane, wal-concurrent, wal-hook-latency, all, or comma-separated")
 	}
 
 	if len(scenarios) > 1 {
@@ -113,7 +113,7 @@ func resolveScenarios(input string) []string {
 		"file-upload": true, "share": true, "ws-share": true, "ll-hls": true,
 		"realworld": true, "backlog-drain": true, "watermark-resume": true, "live-latency": true,
 		"wal-tier-cascade": true, "wal-multilane": true, "wal-concurrent": true, "wal-hook-latency": true,
-		"hls-video-content": true,
+		"hls-video-content": true, "thumbnail": true,
 	}
 	if input == "all" {
 		return allScenarios
@@ -1885,6 +1885,8 @@ func runLongScenario(c *client, scenario, session, serviceKey, endpointOverride,
 		return runWALHookLatencyScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
 	case "hls-video-content":
 		return runHLSVideoContentScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
+	case "thumbnail":
+		return runThumbnailScenario(c, &result, mediaEndpoint, auth, deviceID, dur, verbose, start)
 	default:
 		return fmt.Errorf("unknown long scenario: %s", scenario)
 	}
@@ -5412,5 +5414,247 @@ func runHLSVideoContentScenario(c *client, result *testReport, endpoint string, 
 	printPhase(c, ph, verbose)
 
 	return finishTest(c, result, start)
+}
+
+// --- Thumbnail scenario ---
+// Tests: video upload → auto-generated thumbnail in recording listing → on-demand thumbnail endpoint → image upload → image listing
+
+func runThumbnailScenario(c *client, result *testReport, endpoint string, auth mediaTestAuth, deviceID string, dur time.Duration, verbose bool, start time.Time) error {
+	result.Scenario = "thumbnail"
+
+	// Phase 1: Upload a short video (creates video entries for thumbnail extraction)
+	ph := phaseGenerateAndUpload("upload-video", endpoint, auth, deviceID, 3*time.Second, "video")
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// Phase 2: Wait for recording tracker to detect entries and auto-generate thumbnail
+	ph = phaseThumbnailWait(endpoint, auth, deviceID)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 3: Fetch on-demand thumbnail endpoint
+	ph = phaseThumbnailFetch("thumbnail-ondemand", endpoint, auth, deviceID, 400)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 4: Fetch thumbnail at a larger width
+	ph = phaseThumbnailFetch("thumbnail-1200", endpoint, auth, deviceID, 1200)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 5: Upload a JPEG image
+	ph = phaseImageUpload(endpoint, auth, deviceID)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+	if ph.Status == "fail" {
+		return finishTest(c, result, start)
+	}
+
+	// Phase 6: List images and verify the uploaded image appears
+	ph = phaseImageList(endpoint, auth, deviceID)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	// Phase 7: Thumbnail from image lane (should now prefer image over video)
+	ph = phaseThumbnailFetch("thumbnail-from-image", endpoint, auth, deviceID, 400)
+	result.Phases = append(result.Phases, ph)
+	printPhase(c, ph, verbose)
+
+	return finishTest(c, result, start)
+}
+
+func phaseThumbnailWait(endpoint string, auth mediaTestAuth, deviceID string) testPhase {
+	t0 := time.Now()
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		url := fmt.Sprintf("%s/v1/media/recordings?device=%s", endpoint, deviceID)
+		req, _ := http.NewRequest("GET", url, nil)
+		auth.SetHeader(req)
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			time.Sleep(2 * time.Second)
+			continue
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		var data struct {
+			Recordings []struct {
+				RecordingID  string `json:"recording_id"`
+				ThumbnailURL string `json:"thumbnail_url"`
+				Status       string `json:"status"`
+			} `json:"recordings"`
+		}
+		json.Unmarshal(body, &data)
+
+		for _, rec := range data.Recordings {
+			if rec.ThumbnailURL != "" {
+				return testPhase{
+					Name: "thumbnail-auto", Status: "pass", Duration: ms(t0),
+					Detail: fmt.Sprintf("recording %s has thumbnail_url after %s", rec.RecordingID, time.Since(t0).Round(time.Millisecond)),
+				}
+			}
+		}
+		time.Sleep(3 * time.Second)
+	}
+
+	return testPhase{
+		Name: "thumbnail-auto", Status: "fail", Duration: ms(t0),
+		Error: "no recording with thumbnail_url after 60s",
+	}
+}
+
+func phaseThumbnailFetch(name, endpoint string, auth mediaTestAuth, deviceID string, width int) testPhase {
+	t0 := time.Now()
+	httpClient := &http.Client{Timeout: 15 * time.Second}
+
+	url := fmt.Sprintf("%s/v1/media/%s/thumbnail?width=%d", endpoint, deviceID, width)
+	req, _ := http.NewRequest("GET", url, nil)
+	auth.SetHeader(req)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != 200 {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
+	}
+
+	ct := resp.Header.Get("Content-Type")
+	if ct != "image/jpeg" {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("expected image/jpeg, got %s", ct)}
+	}
+
+	if len(body) < 100 {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("thumbnail too small: %d bytes", len(body))}
+	}
+
+	// Verify JPEG SOI marker
+	if body[0] != 0xFF || body[1] != 0xD8 {
+		return testPhase{Name: name, Status: "fail", Duration: ms(t0),
+			Error: "response is not valid JPEG (missing SOI marker)"}
+	}
+
+	return testPhase{
+		Name: name, Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("width=%d, %d bytes, JPEG valid", width, len(body)),
+	}
+}
+
+func phaseImageUpload(endpoint string, auth mediaTestAuth, deviceID string) testPhase {
+	t0 := time.Now()
+
+	// Generate a test JPEG
+	img := image.NewRGBA(image.Rect(0, 0, 640, 480))
+	for y := 0; y < 480; y++ {
+		for x := 0; x < 640; x++ {
+			img.Set(x, y, color.RGBA{R: uint8(x % 256), G: uint8(y % 256), B: 128, A: 255})
+		}
+	}
+	var jpegBuf bytes.Buffer
+	jpeg.Encode(&jpegBuf, img, &jpeg.Options{Quality: 85})
+
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	part, err := w.CreateFormFile("file", "test-photo.jpg")
+	if err != nil {
+		return testPhase{Name: "image-upload", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	part.Write(jpegBuf.Bytes())
+	w.WriteField("recorded_at", strconv.FormatInt(time.Now().UnixMilli(), 10))
+	w.Close()
+
+	url := fmt.Sprintf("%s/v1/media/%s/upload", endpoint, deviceID)
+	req, _ := http.NewRequest("POST", url, &body)
+	auth.SetHeader(req)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return testPhase{Name: "image-upload", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != 200 {
+		return testPhase{Name: "image-upload", Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(respBody))}
+	}
+
+	var result map[string]any
+	json.Unmarshal(respBody, &result)
+	lane := 0
+	if v, ok := result["lane"].(float64); ok {
+		lane = int(v)
+	}
+
+	return testPhase{
+		Name: "image-upload", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("lane=%d, %d bytes uploaded", lane, jpegBuf.Len()),
+	}
+}
+
+func phaseImageList(endpoint string, auth mediaTestAuth, deviceID string) testPhase {
+	t0 := time.Now()
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+
+	// Wait briefly for indexing
+	time.Sleep(2 * time.Second)
+
+	url := fmt.Sprintf("%s/v1/media/%s/images?limit=10", endpoint, deviceID)
+	req, _ := http.NewRequest("GET", url, nil)
+	auth.SetHeader(req)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return testPhase{Name: "image-list", Status: "fail", Duration: ms(t0), Error: err.Error()}
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != 200 {
+		return testPhase{Name: "image-list", Status: "fail", Duration: ms(t0),
+			Error: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body))}
+	}
+
+	var data struct {
+		Count  int `json:"count"`
+		Images []struct {
+			ThumbnailURL string `json:"thumbnail_url"`
+			BodySize     int    `json:"body_size"`
+			Lane         int    `json:"lane"`
+		} `json:"images"`
+	}
+	json.Unmarshal(body, &data)
+
+	if data.Count == 0 {
+		return testPhase{Name: "image-list", Status: "fail", Duration: ms(t0),
+			Error: "no images returned"}
+	}
+
+	hasLane20 := false
+	for _, img := range data.Images {
+		if img.Lane == 20 {
+			hasLane20 = true
+		}
+	}
+	if !hasLane20 {
+		return testPhase{Name: "image-list", Status: "fail", Duration: ms(t0),
+			Error: "no images on lane 20"}
+	}
+
+	return testPhase{
+		Name: "image-list", Status: "pass", Duration: ms(t0),
+		Detail: fmt.Sprintf("%d images, lane 20 confirmed", data.Count),
+	}
 }
 
