@@ -3162,17 +3162,24 @@ func cmdOrgStorageGet(c *client, args []string) error {
 		fmt.Println("No storage configuration found for this org.")
 		return nil
 	}
-	fmt.Printf("Provider:   %s\n", cfg.Provider)
-	fmt.Printf("Bucket:     %s\n", cfg.Bucket)
+	fmt.Printf("Provider:    %s\n", cfg.Provider)
+	fmt.Printf("Bucket:      %s\n", cfg.Bucket)
 	if cfg.Region != "" {
-		fmt.Printf("Region:     %s\n", cfg.Region)
+		fmt.Printf("Region:      %s\n", cfg.Region)
+	}
+	fmt.Printf("Auth:        %s\n", cfg.AuthMethod)
+	if cfg.RoleARN != "" {
+		fmt.Printf("Role ARN:    %s\n", cfg.RoleARN)
+	}
+	if cfg.ExternalID != "" {
+		fmt.Printf("External ID: %s\n", cfg.ExternalID)
 	}
 	if cfg.CDNURL != "" {
-		fmt.Printf("CDN URL:    %s\n", cfg.CDNURL)
+		fmt.Printf("CDN URL:     %s\n", cfg.CDNURL)
 	}
-	fmt.Printf("Status:     %s\n", cfg.Status)
-	fmt.Printf("Created:    %s\n", cfg.CreatedAt)
-	fmt.Printf("Updated:    %s\n", cfg.UpdatedAt)
+	fmt.Printf("Status:      %s\n", cfg.Status)
+	fmt.Printf("Created:     %s\n", cfg.CreatedAt)
+	fmt.Printf("Updated:     %s\n", cfg.UpdatedAt)
 	return nil
 }
 
@@ -3185,11 +3192,14 @@ func cmdOrgStorageSet(c *client, args []string) error {
 		Provider:       flagVal(os.Args, "--provider"),
 		Bucket:         flagVal(os.Args, "--bucket"),
 		Region:         flagVal(os.Args, "--region"),
+		AuthMethod:     flagVal(os.Args, "--auth-method"),
 		CDNURL:         flagVal(os.Args, "--cdn-url"),
 		CDNSignKey:     flagVal(os.Args, "--cdn-sign-key"),
 		GCSCredentials: flagVal(os.Args, "--gcs-credentials"),
 		S3AccessKey:    flagVal(os.Args, "--s3-access-key"),
 		S3SecretKey:    flagVal(os.Args, "--s3-secret-key"),
+		RoleARN:        flagVal(os.Args, "--role-arn"),
+		ExternalID:     flagVal(os.Args, "--external-id"),
 	}
 	if req.Provider == "" || req.Bucket == "" {
 		return fmt.Errorf("--provider and --bucket are required")
