@@ -2801,6 +2801,10 @@ func runLLHLSScenario(c *client, result *testReport, endpoint string, auth media
 	// Wait for video entries to be committed (WAL flush can lag)
 	phaseWaitForVideoEntries(endpoint, auth, deviceID, 10*time.Second)
 
+	// Allow segment flush + PG indexing to complete before checking share
+	// (share requests may route to a different vault instance that only reads PG)
+	time.Sleep(3 * time.Second)
+
 	ph = phaseLLPlaylistEnded(platformURL, shareToken)
 	result.Phases = append(result.Phases, ph)
 	printPhase(c, ph, verbose)
@@ -2948,7 +2952,6 @@ func phaseShareDecode(platformURL, shareToken, source, name string, expectedDur 
 	tmpFile.Close()
 	defer os.Remove(tmpFile.Name())
 
-	// Probe: auto-detect stream type based on source
 	selectStream := "a:0"
 	if source == "lane10" {
 		selectStream = "v:0"
