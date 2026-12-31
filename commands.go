@@ -500,6 +500,8 @@ func dispatch(c *client, cmd string, args []string) error {
 				return cmdOrgStorageTest(c, args[2:])
 			case "failover":
 				return cmdOrgStorageFailover(c, args[2:])
+			case "migrate":
+				return cmdOrgStorageMigrate(c, args[2:])
 			default:
 				return fmt.Errorf("unknown subcommand: orgs storage %s", args[1])
 			}
@@ -3270,20 +3272,34 @@ func cmdOrgStorageFailover(c *client, args []string) error {
 		c.printAnyResult(status)
 		return nil
 	}
-	fmt.Printf("Pending failover entries: %d\n", status.Pending)
+	fmt.Printf("Pending platform keys: %d\n", status.Pending)
+	fmt.Printf("Total storage: %d bytes\n", status.TotalBytes)
 	if len(status.Entries) > 0 {
-		fmt.Printf("\n%-60s %-8s %-20s %-20s\n", "KEY", "SYNCED", "CREATED", "SYNCED AT")
+		fmt.Printf("\n%-60s %-10s %-12s %-20s\n", "KEY", "LOCATION", "SIZE", "CREATED")
 		for _, e := range status.Entries {
-			synced := "no"
-			if e.Synced {
-				synced = "yes"
-			}
-			syncedAt := "-"
-			if e.SyncedAt != nil {
-				syncedAt = e.SyncedAt.Format("2006-01-02 15:04:05")
-			}
-			fmt.Printf("%-60s %-8s %-20s %-20s\n", e.Key, synced, e.CreatedAt.Format("2006-01-02 15:04:05"), syncedAt)
+			fmt.Printf("%-60s %-10s %-12d %-20s\n", e.Key, e.Location, e.SizeBytes, e.CreatedAt.Format("2006-01-02 15:04:05"))
 		}
+	}
+	return nil
+}
+
+func cmdOrgStorageMigrate(c *client, args []string) error {
+	id, err := needArg(args, 0, "org ID")
+	if err != nil {
+		return fmt.Errorf("usage: orgs storage migrate <org_id>")
+	}
+	result, err := c.sdk.MigrateOrgStorage(c.ctx(), id)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(result)
+		return nil
+	}
+	fmt.Printf("Status: %s\n", result.Status)
+	fmt.Printf("Pending keys: %d\n", result.Pending)
+	if result.TaskID > 0 {
+		fmt.Printf("Task ID: %d\n", result.TaskID)
 	}
 	return nil
 }
