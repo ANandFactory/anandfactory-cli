@@ -3261,10 +3261,9 @@ func cmdOrgStorageTest(c *client, args []string) error {
 func cmdOrgStorageFailover(c *client, args []string) error {
 	id, err := needArg(args, 0, "org ID")
 	if err != nil {
-		return fmt.Errorf("usage: orgs storage failover <org_id> [--pending]")
+		return fmt.Errorf("usage: orgs storage failover <org_id>")
 	}
-	pendingOnly := hasFlag(args, "--pending")
-	status, err := c.sdk.GetOrgStorageFailover(c.ctx(), id, pendingOnly)
+	status, err := c.sdk.GetOrgStorageStatus(c.ctx(), id)
 	if err != nil {
 		return err
 	}
@@ -3272,14 +3271,8 @@ func cmdOrgStorageFailover(c *client, args []string) error {
 		c.printAnyResult(status)
 		return nil
 	}
+	fmt.Printf("Total keys: %d\n", status.TotalKeys)
 	fmt.Printf("Pending platform keys: %d\n", status.Pending)
-	fmt.Printf("Total storage: %d bytes\n", status.TotalBytes)
-	if len(status.Entries) > 0 {
-		fmt.Printf("\n%-60s %-10s %-12s %-20s\n", "KEY", "LOCATION", "SIZE", "CREATED")
-		for _, e := range status.Entries {
-			fmt.Printf("%-60s %-10s %-12d %-20s\n", e.Key, e.Location, e.SizeBytes, e.CreatedAt.Format("2006-01-02 15:04:05"))
-		}
-	}
 	return nil
 }
 
