@@ -502,6 +502,8 @@ func dispatch(c *client, cmd string, args []string) error {
 				return cmdOrgStorageFailover(c, args[2:])
 			case "migrate":
 				return cmdOrgStorageMigrate(c, args[2:])
+			case "scenarios":
+				return cmdOrgStorageScenarios(c, args[2:])
 			default:
 				return fmt.Errorf("unknown subcommand: orgs storage %s", args[1])
 			}
