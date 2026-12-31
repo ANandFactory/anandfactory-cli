@@ -317,6 +317,12 @@ func dispatch(c *client, cmd string, args []string) error {
 	case "whoami":
 		return cmdWhoami(c)
 	case "verify":
+		if len(args) > 0 {
+			switch args[0] {
+			case "storage", "media", "platform", "all":
+				return cmdVerifySystem(c, args)
+			}
+		}
 		return cmdVerify(c, args)
 
 	case "people":
@@ -503,7 +509,7 @@ func dispatch(c *client, cmd string, args []string) error {
 			case "migrate":
 				return cmdOrgStorageMigrate(c, args[2:])
 			case "scenarios":
-				return cmdOrgStorageScenarios(c, args[2:])
+				return fmt.Errorf("orgs storage scenarios is deprecated — use: anandfactory verify storage <org_id>")
 			default:
 				return fmt.Errorf("unknown subcommand: orgs storage %s", args[1])
 			}

@@ -120,6 +120,10 @@ Commands:
   configure              Set server URL and auth token
   whoami                 Show your identity (access token, email, verified status)
   verify [email]         Set email and get verification instructions
+  verify storage <oid>   Verify storage pipeline (config → vault → bucket)
+  verify media [serial]  Verify media pipeline (ingest → segments → HLS)
+  verify platform        Verify platform health (API, vault, DB)
+  verify all <oid>       Verify everything
   stats                  Show dashboard stats
 
   products list          List products
