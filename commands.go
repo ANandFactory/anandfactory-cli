@@ -498,6 +498,8 @@ func dispatch(c *client, cmd string, args []string) error {
 				return cmdOrgStorageDelete(c, args[2:])
 			case "test":
 				return cmdOrgStorageTest(c, args[2:])
+			case "failover":
+				return cmdOrgStorageFailover(c, args[2:])
 			default:
 				return fmt.Errorf("unknown subcommand: orgs storage %s", args[1])
 			}
@@ -3250,6 +3252,38 @@ func cmdOrgStorageTest(c *client, args []string) error {
 		fmt.Println("Connection test passed.")
 	} else {
 		fmt.Printf("Connection test failed: %s\n", result.Error)
+	}
+	return nil
+}
+
+func cmdOrgStorageFailover(c *client, args []string) error {
+	id, err := needArg(args, 0, "org ID")
+	if err != nil {
+		return fmt.Errorf("usage: orgs storage failover <org_id> [--pending]")
+	}
+	pendingOnly := hasFlag(args, "--pending")
+	status, err := c.sdk.GetOrgStorageFailover(c.ctx(), id, pendingOnly)
+	if err != nil {
+		return err
+	}
+	if c.jsonOutput {
+		c.printAnyResult(status)
+		return nil
+	}
+	fmt.Printf("Pending failover entries: %d\n", status.Pending)
+	if len(status.Entries) > 0 {
+		fmt.Printf("\n%-60s %-8s %-20s %-20s\n", "KEY", "SYNCED", "CREATED", "SYNCED AT")
+		for _, e := range status.Entries {
+			synced := "no"
+			if e.Synced {
+				synced = "yes"
+			}
+			syncedAt := "-"
+			if e.SyncedAt != nil {
+				syncedAt = e.SyncedAt.Format("2006-01-02 15:04:05")
+			}
+			fmt.Printf("%-60s %-8s %-20s %-20s\n", e.Key, synced, e.CreatedAt.Format("2006-01-02 15:04:05"), syncedAt)
+		}
 	}
 	return nil
 }
