@@ -16,15 +16,16 @@ type testPhase struct {
 }
 
 type testReport struct {
-	DeviceID string            `json:"device_id,omitempty"`
-	Scenario string            `json:"scenario"`
-	Endpoint string            `json:"endpoint,omitempty"`
-	Phases   []testPhase       `json:"phases"`
-	Passed   int               `json:"passed"`
-	Failed   int               `json:"failed"`
-	Total    int               `json:"total"`
-	Duration float64           `json:"total_duration_ms"`
-	Links    map[string]string `json:"links,omitempty"`
+	DeviceID       string            `json:"device_id,omitempty"`
+	Scenario       string            `json:"scenario"`
+	Endpoint       string            `json:"endpoint,omitempty"`
+	Phases         []testPhase       `json:"phases"`
+	Passed         int               `json:"passed"`
+	Failed         int               `json:"failed"`
+	Total          int               `json:"total"`
+	Duration       float64           `json:"total_duration_ms"`
+	Links          map[string]string `json:"links,omitempty"`
+	suppressFinish bool
 }
 
 type testScenario struct {
@@ -159,6 +160,10 @@ func finishTest(c *client, result *testReport, start time.Time) error {
 		} else if ph.Status == "fail" {
 			result.Failed++
 		}
+	}
+
+	if result.suppressFinish {
+		return nil
 	}
 
 	if result.Endpoint != "" && result.DeviceID != "" {

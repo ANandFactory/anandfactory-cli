@@ -409,206 +409,45 @@ func verifyStorageIngestLand(c *client, rpt *testReport, verbose bool, orgID, en
 }
 
 // --- verify media ---
+// Wraps the battle-tested scenarios from media_test_cmd.go into the verify framework.
+// Each wrapper handles session creation, then delegates to the real scenario runner.
 
 func verifyMediaScenarios(deviceSerial, endpoint string) []testScenario {
 	return []testScenario{
-		{"session", verifyMediaSessionFunc(deviceSerial)},
-		{"ingest", verifyMediaIngestFunc(deviceSerial, endpoint)},
-		{"playback", verifyMediaPlaybackFunc(deviceSerial, endpoint)},
+		{"realworld", verifyMediaWrapLong("realworld", deviceSerial, endpoint, 30)},
+		{"live-latency", verifyMediaWrapLong("live-latency", deviceSerial, endpoint, 15)},
+		{"ll-hls", verifyMediaWrapLong("ll-hls", deviceSerial, endpoint, 30)},
 	}
 }
 
-func verifyMediaSessionFunc(deviceSerial string) func(c *client, rpt *testReport, verbose bool) {
+func verifyMediaWrapLong(scenario, deviceSerial, endpointOverride string, durationSec int) func(c *client, rpt *testReport, verbose bool) {
 	return func(c *client, rpt *testReport, verbose bool) {
-		_, _, ph := verifyCreateMediaSession(c, deviceSerial, "")
+		deviceID := fmt.Sprintf("verify-%s-%d", scenario, time.Now().Unix())
+		start := time.Now()
+		dur := time.Duration(durationSec) * time.Second
+
+		sessToken, mediaEndpoint, ph := verifyCreateMediaSession(c, deviceSerial, endpointOverride)
 		addPhase(c, rpt, ph, verbose)
-	}
-}
-
-func verifyMediaIngestFunc(deviceSerial, endpoint string) func(c *client, rpt *testReport, verbose bool) {
-	return func(c *client, rpt *testReport, verbose bool) {
-		verifyMediaIngest(c, rpt, verbose, deviceSerial, endpoint)
-	}
-}
-
-func verifyMediaIngest(c *client, rpt *testReport, verbose bool, deviceSerial, endpoint string) {
-	// Create session
-	sessToken, vaultEndpoint, ph := verifyCreateMediaSession(c, deviceSerial, endpoint)
-	addPhase(c, rpt, ph, verbose)
-	if ph.Status == "fail" {
-		return
-	}
-
-	deviceID := fmt.Sprintf("verify-media-%d", time.Now().Unix())
-
-	// WS connect
-	t := time.Now()
-	wsURL := strings.Replace(vaultEndpoint, "https://", "wss://", 1)
-	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest/" + deviceID
-
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
-	headers := http.Header{}
-	headers.Set("Authorization", "Bearer "+sessToken)
-	conn, _, err := dialer.Dial(wsURL, headers)
-	if err != nil {
-		addPhase(c, rpt, testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
-		return
-	}
-	defer conn.Close()
-
-	hello := map[string]any{
-		"uid": "verify-media", "root_id": deviceID,
-		"lane": 0, "safe_seq": 0,
-	}
-	conn.WriteJSON(hello)
-	var resume map[string]any
-	conn.ReadJSON(&resume)
-	if errMsg, ok := resume["error"].(string); ok {
-		addPhase(c, rpt, testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t), Error: errMsg}, verbose)
-		return
-	}
-	addPhase(c, rpt, testPhase{Name: "ws-connect", Status: "pass", Duration: ms(t), Detail: "connected"}, verbose)
-
-	// Send 10 audio + 3 video frames
-	t = time.Now()
-	for i := 0; i < 10; i++ {
-		frame := buildVerifyFrame(uint64(i+1), time.Now().UnixMilli())
-		conn.WriteMessage(websocket.BinaryMessage, frame)
-		time.Sleep(60 * time.Millisecond)
-	}
-	for i := 0; i < 3; i++ {
-		frame := buildVerifyVideoFrame(uint64(10001+i), time.Now().UnixMilli())
-		conn.WriteMessage(websocket.BinaryMessage, frame)
-		time.Sleep(200 * time.Millisecond)
-	}
-	conn.Close()
-	addPhase(c, rpt, testPhase{Name: "send-frames", Status: "pass", Duration: ms(t), Detail: "13 frames (10 audio + 3 video)"}, verbose)
-
-	// Wait for flush + indexing
-	time.Sleep(5 * time.Second)
-
-	// Verify data landed — try entries, then HLS fallback
-	t = time.Now()
-	found := false
-	for attempt := 0; attempt < 2; attempt++ {
-		if attempt > 0 {
-			time.Sleep(3 * time.Second)
+		if ph.Status == "fail" {
+			return
 		}
-		entURL := fmt.Sprintf("%s/v1/vault/%s/entries?limit=20", vaultEndpoint, deviceID)
-		req, _ := http.NewRequest("GET", entURL, nil)
-		req.Header.Set("Authorization", "Bearer "+sessToken)
-		entResp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			continue
+		if endpointOverride != "" {
+			mediaEndpoint = endpointOverride
 		}
-		var entBody map[string]any
-		json.NewDecoder(entResp.Body).Decode(&entBody)
-		entResp.Body.Close()
-		entries, _ := entBody["entries"].([]any)
-		if len(entries) >= 10 {
-			addPhase(c, rpt, testPhase{Name: "check-data", Status: "pass", Duration: ms(t),
-				Detail: fmt.Sprintf("%d entries indexed", len(entries))}, verbose)
-			found = true
-			break
+		rpt.Endpoint = mediaEndpoint
+		rpt.DeviceID = deviceID
+		rpt.suppressFinish = true
+
+		auth := mediaTestAuth{Token: sessToken, Header: "Bearer"}
+
+		switch scenario {
+		case "realworld":
+			runRealworldScenario(c, rpt, mediaEndpoint, auth, deviceID, dur, verbose, start)
+		case "live-latency":
+			runLiveLatencyScenario(c, rpt, mediaEndpoint, auth, deviceID, dur, verbose, start)
+		case "ll-hls":
+			runLLHLSScenario(c, rpt, mediaEndpoint, auth, deviceID, dur, verbose, start)
 		}
-	}
-	if !found {
-		// HLS fallback
-		hlsURL := fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", vaultEndpoint, deviceID)
-		req, _ := http.NewRequest("GET", hlsURL, nil)
-		req.Header.Set("Authorization", "Bearer "+sessToken)
-		hlsResp, err := http.DefaultClient.Do(req)
-		if err == nil {
-			hlsResp.Body.Close()
-			if hlsResp.StatusCode == 200 {
-				addPhase(c, rpt, testPhase{Name: "check-data", Status: "pass", Duration: ms(t),
-					Detail: "HLS playlist available (data stored)"}, verbose)
-				found = true
-			}
-		}
-	}
-	if !found {
-		addPhase(c, rpt, testPhase{Name: "check-data", Status: "fail", Duration: ms(t),
-			Error: "no entries or HLS data found after retries"}, verbose)
-	}
-
-	rpt.DeviceID = deviceID
-	rpt.Endpoint = vaultEndpoint
-}
-
-func verifyMediaPlaybackFunc(deviceSerial, endpoint string) func(c *client, rpt *testReport, verbose bool) {
-	return func(c *client, rpt *testReport, verbose bool) {
-		verifyMediaPlayback(c, rpt, verbose, deviceSerial, endpoint)
-	}
-}
-
-func verifyMediaPlayback(c *client, rpt *testReport, verbose bool, deviceSerial, endpoint string) {
-	// Create session
-	sessToken, vaultEndpoint, ph := verifyCreateMediaSession(c, deviceSerial, endpoint)
-	addPhase(c, rpt, ph, verbose)
-	if ph.Status == "fail" {
-		return
-	}
-
-	deviceID := fmt.Sprintf("verify-play-%d", time.Now().Unix())
-
-	// WS connect + send frames
-	t := time.Now()
-	wsURL := strings.Replace(vaultEndpoint, "https://", "wss://", 1)
-	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
-	wsURL += "/v1/vault/ingest/" + deviceID
-
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
-	headers := http.Header{}
-	headers.Set("Authorization", "Bearer "+sessToken)
-	conn, _, err := dialer.Dial(wsURL, headers)
-	if err != nil {
-		addPhase(c, rpt, testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
-		return
-	}
-
-	hello := map[string]any{
-		"uid": "verify-play", "root_id": deviceID,
-		"lane": 0, "safe_seq": 0,
-	}
-	conn.WriteJSON(hello)
-	var resume map[string]any
-	conn.ReadJSON(&resume)
-	if errMsg, ok := resume["error"].(string); ok {
-		conn.Close()
-		addPhase(c, rpt, testPhase{Name: "ws-connect", Status: "fail", Duration: ms(t), Error: errMsg}, verbose)
-		return
-	}
-
-	for i := 0; i < 8; i++ {
-		frame := buildVerifyFrame(uint64(i+1), time.Now().UnixMilli())
-		conn.WriteMessage(websocket.BinaryMessage, frame)
-		time.Sleep(60 * time.Millisecond)
-	}
-	conn.Close()
-	addPhase(c, rpt, testPhase{Name: "ingest", Status: "pass", Duration: ms(t), Detail: "8 audio frames"}, verbose)
-
-	time.Sleep(3 * time.Second)
-
-	// Verify HLS playlist is accessible
-	t = time.Now()
-	hlsURL := fmt.Sprintf("%s/v1/media/%s/hls/playlist.m3u8", vaultEndpoint, deviceID)
-	req, _ := http.NewRequest("GET", hlsURL, nil)
-	req.Header.Set("Authorization", "Bearer "+sessToken)
-	hlsResp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		addPhase(c, rpt, testPhase{Name: "hls-playlist", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
-		return
-	}
-	defer hlsResp.Body.Close()
-
-	if hlsResp.StatusCode == 200 {
-		addPhase(c, rpt, testPhase{Name: "hls-playlist", Status: "pass", Duration: ms(t),
-			Detail: "playlist.m3u8 accessible"}, verbose)
-	} else {
-		addPhase(c, rpt, testPhase{Name: "hls-playlist", Status: "fail", Duration: ms(t),
-			Error: fmt.Sprintf("HLS returned %d", hlsResp.StatusCode)}, verbose)
 	}
 }
 
