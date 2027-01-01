@@ -3,7 +3,7 @@ GO_ENV    := GOTOOLCHAIN=auto
 REPO      := ANandFactory/anandfactory-cli
 CRED_FILE := ~/.git-credentials-beastoin
 
-.PHONY: build build-mac build-windows build-all check vet test fmt release tag help
+.PHONY: build build-mac build-windows build-all check vet test fmt release tag mirror help
 
 help: ## Show this help
 	@grep -E '^[a-z].*:.*##' $(MAKEFILE_LIST) | sort | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -29,6 +29,11 @@ test: ## Run tests
 
 fmt: ## Format all Go files
 	gofmt -w *.go
+
+mirror: ## Push to GitHub mirror
+	git push github --all
+	git push github --tags
+	@echo "✓ Mirrored to github.com/ANandFactory/anandfactory-cli"
 
 tag: ## Tag a new version (usage: make tag V=v0.2.0)
 	@test -n "$(V)" || (echo "usage: make tag V=v0.2.0" && exit 1)
