@@ -3,7 +3,7 @@ GO_ENV    := GOTOOLCHAIN=auto
 REPO      := ANandFactory/anandfactory-cli
 CRED_FILE := ~/.git-credentials-beastoin
 
-.PHONY: build build-mac build-windows build-all check vet test fmt deploy deploy-mac deploy-all release tag help
+.PHONY: build build-mac build-windows build-all check vet test fmt release tag help
 
 help: ## Show this help
 	@grep -E '^[a-z].*:.*##' $(MAKEFILE_LIST) | sort | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -29,14 +29,6 @@ test: ## Run tests
 
 fmt: ## Format all Go files
 	gofmt -w *.go
-
-deploy: build ## Deploy to triassic-4
-	scp $(BIN) dedicated-ubuntu-triassic-4:/opt/anandfactory/bin/$(BIN)
-
-deploy-mac: build-mac ## Deploy to Mac Mini
-	scp $(BIN)-darwin-arm64 beastoin-agents-f1-mac-mini:/opt/anandfactory/bin/$(BIN)
-
-deploy-all: deploy deploy-mac ## Deploy to all targets
 
 tag: ## Tag a new version (usage: make tag V=v0.2.0)
 	@test -n "$(V)" || (echo "usage: make tag V=v0.2.0" && exit 1)
