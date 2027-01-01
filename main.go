@@ -38,6 +38,11 @@ type client struct {
 	cmdSpan    trace.Span
 }
 
+func (c *client) withToken(token string) *client {
+	sdk := anandfactory.New(c.sdk.BaseURL(), token)
+	return &client{sdk: sdk, raw: sdk.Raw(), jsonOutput: c.jsonOutput}
+}
+
 // stripGlobalFlags removes --org/--url/--token/--json/--dry-run (and their values)
 // from the argument list so the first positional arg is the command name.
 func stripGlobalFlags(args []string) []string {

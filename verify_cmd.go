@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-var verifyTargets = []string{"storage", "media", "platform", "all"}
+var verifyTargets = []string{"storage", "media", "platform", "auth", "all"}
 
 func cmdVerifySystem(c *client, args []string) error {
 	if len(args) == 0 {
@@ -56,12 +57,15 @@ func cmdVerifySystem(c *client, args []string) error {
 		return runVerifyTarget(c, "media", verifyMediaScenarios(deviceSerial, endpoint), verbose)
 	case "platform":
 		return runVerifyTarget(c, "platform", verifyPlatformScenarios(endpoint), verbose)
+	case "auth":
+		return runVerifyTarget(c, "auth", verifyAuthScenarios(), verbose)
 	case "all":
 		if len(filtered) == 0 {
 			return fmt.Errorf("usage: anandfactory verify all <org_id> [--verbose]")
 		}
 		orgID := filtered[0]
-		scenarios := append(verifyPlatformScenarios(endpoint), verifyStorageScenarios(orgID, endpoint)...)
+		scenarios := append(verifyPlatformScenarios(endpoint), verifyAuthScenarios()...)
+		scenarios = append(scenarios, verifyStorageScenarios(orgID, endpoint)...)
 		scenarios = append(scenarios, verifyMediaScenarios("", endpoint)...)
 		return runVerifyTarget(c, "all", scenarios, verbose)
 	default:
@@ -452,6 +456,272 @@ func verifyMediaWrapLong(scenario, deviceSerial, endpointOverride string, durati
 }
 
 // --- verify platform ---
+
+// --- verify auth ---
+
+func verifyAuthScenarios() []testScenario {
+	return []testScenario{
+		{"email-verify", verifyAuthEmailVerifyFunc()},
+		{"email-login", verifyAuthEmailLoginFunc()},
+	}
+}
+
+func verifyAuthCreateTestToken(c *client, rpt *testReport, verbose bool) (token string, ph testPhase) {
+	t := time.Now()
+
+	// Find an org to create the invite for
+	orgData, err := c.get("/orgs")
+	if err != nil {
+		return "", testPhase{Name: "list-orgs", Status: "fail", Duration: ms(t), Error: err.Error()}
+	}
+	var orgs []map[string]any
+	json.Unmarshal(orgData, &orgs)
+	if len(orgs) == 0 {
+		return "", testPhase{Name: "list-orgs", Status: "fail", Duration: ms(t), Error: "no orgs found"}
+	}
+	orgID := jsonStr(orgs[0], "id")
+
+	// Create invite link (requires platform admin)
+	data, err := c.post("/invite-links?org_id="+orgID, map[string]any{
+		"name":     "verify-auth-test",
+		"max_uses": 1,
+		"ttl_hours": 1,
+		"bindings": []map[string]string{{"role_id": "role_viewer", "resource_type": "org", "resource_id": orgID}},
+	})
+	if err != nil {
+		return "", testPhase{Name: "create-invite", Status: "fail", Duration: ms(t), Error: err.Error()}
+	}
+	var invResp map[string]any
+	json.Unmarshal(data, &invResp)
+	rawToken := jsonStr(invResp, "raw_token")
+	if rawToken == "" {
+		return "", testPhase{Name: "create-invite", Status: "fail", Duration: ms(t), Error: "no raw_token (platform admin required)"}
+	}
+
+	// Redeem invite via HTTP GET /invite/:token — extract af_token cookie
+	baseURL := c.sdk.BaseURL()
+	httpClient := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	resp, err := httpClient.Get(baseURL + "/invite/" + rawToken)
+	if err != nil {
+		return "", testPhase{Name: "redeem-invite", Status: "fail", Duration: ms(t), Error: err.Error()}
+	}
+	resp.Body.Close()
+
+	for _, ck := range resp.Cookies() {
+		if ck.Name == "af_token" {
+			token = ck.Value
+		}
+	}
+	if token == "" {
+		return "", testPhase{Name: "redeem-invite", Status: "fail", Duration: ms(t), Error: "no af_token cookie in invite response"}
+	}
+	return token, testPhase{Name: "create-token", Status: "pass", Duration: ms(t), Detail: "invite redeemed"}
+}
+
+func verifyAuthEmailVerifyFunc() func(c *client, rpt *testReport, verbose bool) {
+	return func(c *client, rpt *testReport, verbose bool) {
+		// Phase 1: Create a fresh access token via invite
+		atToken, ph := verifyAuthCreateTestToken(c, rpt, verbose)
+		addPhase(c, rpt, ph, verbose)
+		if ph.Status == "fail" {
+			return
+		}
+
+		testEmail := fmt.Sprintf("verify-test-%d@test.anandfactory.com", time.Now().UnixMilli())
+
+		// Phase 2: Set email on the new AT
+		t := time.Now()
+		atClient := c.withToken(atToken)
+		data, err := atClient.patch("/auth/email", map[string]string{"email": testEmail})
+		if err != nil {
+			addPhase(c, rpt, testPhase{Name: "set-email", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			return
+		}
+		var emailResp map[string]any
+		json.Unmarshal(data, &emailResp)
+		if jsonStr(emailResp, "email") != testEmail {
+			addPhase(c, rpt, testPhase{Name: "set-email", Status: "fail", Duration: ms(t), Error: "email mismatch"}, verbose)
+			return
+		}
+		addPhase(c, rpt, testPhase{Name: "set-email", Status: "pass", Duration: ms(t)}, verbose)
+
+		// Phase 3: Check verify status — should be pending
+		t = time.Now()
+		data, err = atClient.get("/auth/verify")
+		if err != nil {
+			addPhase(c, rpt, testPhase{Name: "verify-status", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			return
+		}
+		var verifyResp map[string]any
+		json.Unmarshal(data, &verifyResp)
+		verified, _ := verifyResp["verified"].(bool)
+		code := jsonStr(verifyResp, "verify_code")
+		if verified || code == "" {
+			addPhase(c, rpt, testPhase{Name: "verify-status", Status: "fail", Duration: ms(t),
+				Error: fmt.Sprintf("expected unverified with code, got verified=%v code=%q", verified, code)}, verbose)
+			return
+		}
+		addPhase(c, rpt, testPhase{Name: "verify-status", Status: "pass", Duration: ms(t), Detail: "code=" + code}, verbose)
+
+		// Phase 4: Confirm verify via admin (simulates webhook/poller)
+		t = time.Now()
+		data, err = c.post("/auth/confirm", map[string]string{"code": code, "email": testEmail})
+		if err != nil {
+			addPhase(c, rpt, testPhase{Name: "confirm-verify", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			return
+		}
+		var confirmResp map[string]any
+		json.Unmarshal(data, &confirmResp)
+		if jsonStr(confirmResp, "action") != "verified" {
+			addPhase(c, rpt, testPhase{Name: "confirm-verify", Status: "fail", Duration: ms(t),
+				Error: fmt.Sprintf("expected action=verified, got %v", confirmResp)}, verbose)
+			return
+		}
+		addPhase(c, rpt, testPhase{Name: "confirm-verify", Status: "pass", Duration: ms(t)}, verbose)
+
+		// Phase 5: Re-check — should now be verified
+		t = time.Now()
+		data, err = atClient.get("/auth/verify")
+		if err != nil {
+			addPhase(c, rpt, testPhase{Name: "post-verify", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			return
+		}
+		json.Unmarshal(data, &verifyResp)
+		verified, _ = verifyResp["verified"].(bool)
+		if !verified {
+			addPhase(c, rpt, testPhase{Name: "post-verify", Status: "fail", Duration: ms(t), Error: "still not verified after confirm"}, verbose)
+			return
+		}
+		addPhase(c, rpt, testPhase{Name: "post-verify", Status: "pass", Duration: ms(t), Detail: "verified=true"}, verbose)
+	}
+}
+
+func verifyAuthEmailLoginFunc() func(c *client, rpt *testReport, verbose bool) {
+	return func(c *client, rpt *testReport, verbose bool) {
+		// Phase 1: Create a fresh AT + set email + verify it (setup)
+		atToken, ph := verifyAuthCreateTestToken(c, rpt, verbose)
+		addPhase(c, rpt, ph, verbose)
+		if ph.Status == "fail" {
+			return
+		}
+
+		testEmail := fmt.Sprintf("login-test-%d@test.anandfactory.com", time.Now().UnixMilli())
+		atClient := c.withToken(atToken)
+
+		t := time.Now()
+		data, err := atClient.patch("/auth/email", map[string]string{"email": testEmail})
+		if err != nil {
+			addPhase(c, rpt, testPhase{Name: "setup-email", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			return
+		}
+		var emailResp map[string]any
+		json.Unmarshal(data, &emailResp)
+		verifyCode := jsonStr(emailResp, "verify_code")
+		if verifyCode == "" {
+			addPhase(c, rpt, testPhase{Name: "setup-email", Status: "fail", Duration: ms(t), Error: "no verify_code"}, verbose)
+			return
+		}
+
+		_, err = c.post("/auth/confirm", map[string]string{"code": verifyCode, "email": testEmail})
+		if err != nil {
+			addPhase(c, rpt, testPhase{Name: "setup-email", Status: "fail", Duration: ms(t), Error: "verify confirm: " + err.Error()}, verbose)
+			return
+		}
+		addPhase(c, rpt, testPhase{Name: "setup-email", Status: "pass", Duration: ms(t), Detail: "verified " + testEmail}, verbose)
+
+		// Phase 2: Request login code (public endpoint — no auth)
+		t = time.Now()
+		baseURL := c.sdk.BaseURL() + "/api/v1"
+		body, _ := json.Marshal(map[string]string{"email": testEmail})
+		resp, err := http.Post(baseURL+"/auth/login", "application/json", bytes.NewReader(body))
+		if err != nil {
+			addPhase(c, rpt, testPhase{Name: "login-request", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			return
+		}
+		defer resp.Body.Close()
+		data, _ = io.ReadAll(resp.Body)
+		var loginResp map[string]any
+		json.Unmarshal(data, &loginResp)
+		loginCode := jsonStr(loginResp, "code")
+		if loginCode == "" {
+			addPhase(c, rpt, testPhase{Name: "login-request", Status: "fail", Duration: ms(t),
+				Error: fmt.Sprintf("no code: %s", string(data))}, verbose)
+			return
+		}
+		addPhase(c, rpt, testPhase{Name: "login-request", Status: "pass", Duration: ms(t), Detail: "code=" + loginCode}, verbose)
+
+		// Phase 3: Check login — should be not ready yet
+		t = time.Now()
+		resp2, err := http.Get(baseURL + "/auth/login/check/" + loginCode)
+		if err != nil {
+			addPhase(c, rpt, testPhase{Name: "login-pending", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			return
+		}
+		defer resp2.Body.Close()
+		data, _ = io.ReadAll(resp2.Body)
+		var checkResp map[string]any
+		json.Unmarshal(data, &checkResp)
+		if ready, _ := checkResp["ready"].(bool); ready {
+			addPhase(c, rpt, testPhase{Name: "login-pending", Status: "fail", Duration: ms(t), Error: "expected ready=false before confirm"}, verbose)
+			return
+		}
+		addPhase(c, rpt, testPhase{Name: "login-pending", Status: "pass", Duration: ms(t), Detail: "ready=false"}, verbose)
+
+		// Phase 4: Confirm login via admin (simulates webhook receiving the email)
+		t = time.Now()
+		data, err = c.post("/auth/confirm", map[string]string{"code": loginCode, "email": testEmail})
+		if err != nil {
+			addPhase(c, rpt, testPhase{Name: "confirm-login", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			return
+		}
+		json.Unmarshal(data, &loginResp)
+		if jsonStr(loginResp, "action") != "login" {
+			addPhase(c, rpt, testPhase{Name: "confirm-login", Status: "fail", Duration: ms(t),
+				Error: fmt.Sprintf("expected action=login, got %v", loginResp)}, verbose)
+			return
+		}
+		addPhase(c, rpt, testPhase{Name: "confirm-login", Status: "pass", Duration: ms(t)}, verbose)
+
+		// Phase 5: Check login — should now be ready with a token
+		t = time.Now()
+		resp3, err := http.Get(baseURL + "/auth/login/check/" + loginCode)
+		if err != nil {
+			addPhase(c, rpt, testPhase{Name: "login-ready", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			return
+		}
+		defer resp3.Body.Close()
+		data, _ = io.ReadAll(resp3.Body)
+		json.Unmarshal(data, &checkResp)
+		ready, _ := checkResp["ready"].(bool)
+		newToken := jsonStr(checkResp, "token")
+		if !ready || newToken == "" {
+			addPhase(c, rpt, testPhase{Name: "login-ready", Status: "fail", Duration: ms(t),
+				Error: fmt.Sprintf("expected ready=true with token, got ready=%v token=%q", ready, newToken)}, verbose)
+			return
+		}
+		addPhase(c, rpt, testPhase{Name: "login-ready", Status: "pass", Duration: ms(t), Detail: "token received"}, verbose)
+
+		// Phase 6: Use the new token — should authenticate and show the same email
+		t = time.Now()
+		loginClient := c.withToken(newToken)
+		data, err = loginClient.get("/me")
+		if err != nil {
+			addPhase(c, rpt, testPhase{Name: "login-whoami", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			return
+		}
+		var meResp map[string]any
+		json.Unmarshal(data, &meResp)
+		meEmail, _ := meResp["email"].(string)
+		if meEmail != testEmail {
+			addPhase(c, rpt, testPhase{Name: "login-whoami", Status: "fail", Duration: ms(t),
+				Error: fmt.Sprintf("expected email=%s, got %s", testEmail, meEmail)}, verbose)
+			return
+		}
+		addPhase(c, rpt, testPhase{Name: "login-whoami", Status: "pass", Duration: ms(t), Detail: meEmail}, verbose)
+	}
+}
 
 func verifyPlatformScenarios(endpoint string) []testScenario {
 	return []testScenario{

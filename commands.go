@@ -332,7 +332,7 @@ func dispatch(c *client, cmd string, args []string) error {
 	case "verify":
 		if len(args) > 0 {
 			switch args[0] {
-			case "storage", "media", "platform", "all":
+			case "storage", "media", "platform", "auth", "all":
 				return cmdVerifySystem(c, args)
 			}
 		}
