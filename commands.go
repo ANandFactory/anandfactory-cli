@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	anandfactory "anandfactory/sdk"
 )
@@ -316,6 +317,18 @@ func dispatch(c *client, cmd string, args []string) error {
 
 	case "whoami":
 		return cmdWhoami(c)
+	case "auth":
+		if len(args) == 0 {
+			return fmt.Errorf("usage: anandfactory auth <verify|login> <email>")
+		}
+		switch args[0] {
+		case "verify":
+			return cmdVerify(c, args[1:])
+		case "login":
+			return cmdLogin(c, args[1:])
+		default:
+			return fmt.Errorf("unknown auth command %q (available: verify, login)", args[0])
+		}
 	case "verify":
 		if len(args) > 0 {
 			switch args[0] {
@@ -323,7 +336,7 @@ func dispatch(c *client, cmd string, args []string) error {
 				return cmdVerifySystem(c, args)
 			}
 		}
-		return cmdVerify(c, args)
+		return fmt.Errorf("email verify moved: use `anandfactory auth verify <email>`")
 
 	case "people":
 		if len(args) == 0 {
@@ -3820,15 +3833,71 @@ func cmdWhoami(c *client) error {
 		fmt.Printf("Email:        (not set)\n")
 	}
 	if !me.EmailVerified {
-		fmt.Printf("\nTo verify (optional): anandfactory verify <your-email>\n")
+		fmt.Printf("\nTo verify (optional): anandfactory auth verify <your-email>\n")
 	}
 	return nil
+}
+
+func cmdLogin(c *client, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: anandfactory auth login <email>")
+	}
+	email := strings.ToLower(strings.TrimSpace(args[0]))
+
+	data, err := c.post("/auth/login", map[string]string{"email": email})
+	if err != nil {
+		return fmt.Errorf("login request failed: %w", err)
+	}
+	if c.jsonOutput {
+		c.printJSON(data)
+		return nil
+	}
+	var resp map[string]any
+	json.Unmarshal(data, &resp)
+	code := jsonStr(resp, "code")
+	mailto := jsonStr(resp, "mailto")
+
+	fmt.Printf("Login code for %s\n\n", email)
+	fmt.Printf("Send an email to hello@anandfactory.com with this exact subject:\n\n")
+	fmt.Printf("  %s\n\n", code)
+	if mailto != "" {
+		fmt.Printf("Or open this link:\n  %s\n\n", mailto)
+	}
+	fmt.Printf("Waiting for email verification")
+
+	for i := 0; i < 120; i++ {
+		time.Sleep(3 * time.Second)
+		fmt.Printf(".")
+		checkData, err := c.get("/auth/login/check/" + code)
+		if err != nil {
+			continue
+		}
+		var check map[string]any
+		json.Unmarshal(checkData, &check)
+		if ready, _ := check["ready"].(bool); ready {
+			token := jsonStr(check, "token")
+			if token == "" {
+				return fmt.Errorf("\nlogin succeeded but no token returned")
+			}
+			cfg := loadClientConfig()
+			if cfg == nil {
+				cfg = &clientConfig{}
+			}
+			cfg.Token = token
+			if err := saveClientConfig(cfg); err != nil {
+				return fmt.Errorf("\nlogin succeeded but failed to save config: %w", err)
+			}
+			fmt.Printf("\nLogged in! Token saved to %s\n", configPath())
+			return nil
+		}
+	}
+	return fmt.Errorf("\ntimed out waiting for email (6 minutes). Try again.")
 }
 
 func cmdVerify(c *client, args []string) error {
 	if len(args) > 0 {
 		email := args[0]
-		data, err := c.patch("/me/email", map[string]string{"email": email})
+		data, err := c.patch("/auth/email", map[string]string{"email": email})
 		if err != nil {
 			return err
 		}
@@ -3839,7 +3908,7 @@ func cmdVerify(c *client, args []string) error {
 		}
 	}
 
-	data, err := c.get("/me/verify")
+	data, err := c.get("/auth/verify")
 	if err != nil {
 		return err
 	}
@@ -3857,7 +3926,7 @@ func cmdVerify(c *client, args []string) error {
 
 	email := jsonStr(resp, "email")
 	if email == "" {
-		return fmt.Errorf("no email set — run: anandfactory verify <your-email>")
+		return fmt.Errorf("no email set — run: anandfactory auth verify <your-email>")
 	}
 
 	code := jsonStr(resp, "verify_code")

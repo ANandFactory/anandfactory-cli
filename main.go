@@ -118,8 +118,9 @@ Usage: anandfactory <command> [subcommand] [flags]
 
 Commands:
   configure              Set server URL and auth token
+  auth login <email>     Sign in via email verification
+  auth verify <email>    Set email and get verification instructions
   whoami                 Show your identity (access token, email, verified status)
-  verify [email]         Set email and get verification instructions
   verify storage <oid>   Verify storage pipeline (config → vault → bucket)
   verify media [serial]  Verify media pipeline (ingest → segments → HLS)
   verify platform        Verify platform health (API, vault, DB)
@@ -896,8 +897,9 @@ var commandRegistry = []cmdDef{
 	{"patches apply", "POST", "/patches/:id/apply", "Apply patch (merges files into revision)", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}}, nil, nil},
 	{"patches reject", "POST", "/patches/:id/reject", "Reject patch with reason", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}, {"reason", "string", true, "Rejection reason"}}, nil, nil},
 	{"patches resubmit", "POST", "/patches/:id/resubmit", "Resubmit as new version", []paramSchema{{"patch_id", "uuid", true, "Patch ID"}}, nil, nil},
-	{"whoami", "GET", "/me", "Show identity: access token, email, verification status", nil, nil, []string{"verify <email>"}},
-	{"verify", "GET+PATCH", "/me/verify + /me/email", "Set email and get verification instructions (mailto link)", []paramSchema{{"email", "string", false, "Email address to verify"}}, nil, nil},
+	{"whoami", "GET", "/me", "Show identity: access token, email, verification status", nil, nil, []string{"auth verify <email>"}},
+	{"auth login", "POST+GET", "/auth/login + /auth/login/check/:code", "Sign in via email — request code, poll for completion, save token", []paramSchema{{"email", "string", true, "Email address to sign in with"}}, nil, nil},
+	{"auth verify", "GET+PATCH", "/auth/verify + /auth/email", "Set email and get verification instructions (mailto link)", []paramSchema{{"email", "string", false, "Email address to verify"}}, nil, nil},
 	{"patches program-list", "GET", "/programs/:pid/patches", "List program patch sets (legacy)", []paramSchema{{"program_id", "uuid", true, "Program ID"}}, nil, nil},
 	{"patches program-create", "POST", "/programs/:pid/patches", "Create program patch set (legacy)", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"files", "path[]", true, "Patch files"}}, nil, nil},
 	{"patches download", "GET", "/programs/:pid/patches/download", "Download program patch set", []paramSchema{{"program_id", "uuid", true, "Program ID"}, {"path", "path", false, "Destination path"}}, nil, nil},
