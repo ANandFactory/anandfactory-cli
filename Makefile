@@ -1,7 +1,6 @@
 BIN       := anandfactory
 GO_ENV    := GOTOOLCHAIN=auto
 REPO      := ANandFactory/anandfactory-cli
-CRED_FILE := ~/.git-credentials-beastoin
 
 .PHONY: build build-mac build-windows build-all check vet test fmt release tag mirror help
 
@@ -45,7 +44,8 @@ release: build-all ## Tag + GitHub Release with binaries (usage: make release V=
 	@test -n "$(V)" || (echo "usage: make release V=v0.2.0" && exit 1)
 	git tag $(V)
 	git push origin $(V)
-	@TOKEN=$$(grep 'anandfactory-cli' $(CRED_FILE) | sed 's|https://[^:]*:\([^@]*\)@.*|\1|') && \
+	@test -n "$$GH_TOKEN" || (echo "set GH_TOKEN to a GitHub PAT with repo scope" && exit 1) && \
+	TOKEN=$$GH_TOKEN && \
 	RELEASE_ID=$$(curl -sf -X POST \
 	  -H "Authorization: Bearer $$TOKEN" \
 	  -H "Accept: application/vnd.github+json" \

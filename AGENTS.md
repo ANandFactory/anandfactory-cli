@@ -1,6 +1,6 @@
 # AnandFactory CLI — Agent Guide
 
-Binary: `anandfactory` (deployed to `/opt/anandfactory/bin/anandfactory` on triassic-4)
+Binary: `anandfactory`
 
 ## Quick start
 
