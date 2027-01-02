@@ -728,13 +728,12 @@ func verifyAuthEmailLoginFunc() func(c *client, rpt *testReport, verbose bool) {
 
 func verifyAuthLoginNotFoundFunc() func(c *client, rpt *testReport, verbose bool) {
 	return func(c *client, rpt *testReport, verbose bool) {
-		// Phase 1: Request login for a nonexistent email → should get not_found
 		t := time.Now()
 		baseURL := c.sdk.BaseURL() + "/api/v1"
 		body, _ := json.Marshal(map[string]string{"email": "does-not-exist@test.anandfactory.com"})
 		resp, err := http.Post(baseURL+"/auth/login", "application/json", bytes.NewReader(body))
 		if err != nil {
-			addPhase(c, rpt, testPhase{Name: "not-found-request", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			addPhase(c, rpt, testPhase{Name: "no-account-unknown", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
 			return
 		}
 		defer resp.Body.Close()
@@ -742,14 +741,13 @@ func verifyAuthLoginNotFoundFunc() func(c *client, rpt *testReport, verbose bool
 		var loginResp map[string]any
 		json.Unmarshal(data, &loginResp)
 		status := jsonStr(loginResp, "status")
-		if status != "not_found" {
-			addPhase(c, rpt, testPhase{Name: "not-found-request", Status: "fail", Duration: ms(t),
-				Error: fmt.Sprintf("expected status=not_found, got: %s", string(data))}, verbose)
+		if status != "no_account" {
+			addPhase(c, rpt, testPhase{Name: "no-account-unknown", Status: "fail", Duration: ms(t),
+				Error: fmt.Sprintf("expected status=no_account, got: %s", string(data))}, verbose)
 			return
 		}
-		addPhase(c, rpt, testPhase{Name: "not-found-request", Status: "pass", Duration: ms(t), Detail: "status=not_found"}, verbose)
+		addPhase(c, rpt, testPhase{Name: "no-account-unknown", Status: "pass", Duration: ms(t), Detail: "generic no_account (no enumeration)"}, verbose)
 
-		// Phase 2: Request login for an unverified email → should get not_verified
 		t = time.Now()
 		atToken, ph := verifyAuthCreateTestToken(c, rpt, verbose)
 		addPhase(c, rpt, ph, verbose)
@@ -760,26 +758,26 @@ func verifyAuthLoginNotFoundFunc() func(c *client, rpt *testReport, verbose bool
 		atClient := c.withToken(atToken)
 		_, err = atClient.patch("/auth/email", map[string]string{"email": unverifiedEmail})
 		if err != nil {
-			addPhase(c, rpt, testPhase{Name: "set-unverified-email", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			addPhase(c, rpt, testPhase{Name: "no-account-unverified", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
 			return
 		}
 
 		body, _ = json.Marshal(map[string]string{"email": unverifiedEmail})
 		resp2, err := http.Post(baseURL+"/auth/login", "application/json", bytes.NewReader(body))
 		if err != nil {
-			addPhase(c, rpt, testPhase{Name: "not-verified-request", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			addPhase(c, rpt, testPhase{Name: "no-account-unverified", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
 			return
 		}
 		defer resp2.Body.Close()
 		data, _ = io.ReadAll(resp2.Body)
 		json.Unmarshal(data, &loginResp)
 		status = jsonStr(loginResp, "status")
-		if status != "not_verified" {
-			addPhase(c, rpt, testPhase{Name: "not-verified-request", Status: "fail", Duration: ms(t),
-				Error: fmt.Sprintf("expected status=not_verified, got: %s", string(data))}, verbose)
+		if status != "no_account" {
+			addPhase(c, rpt, testPhase{Name: "no-account-unverified", Status: "fail", Duration: ms(t),
+				Error: fmt.Sprintf("expected status=no_account (same as unknown), got: %s", string(data))}, verbose)
 			return
 		}
-		addPhase(c, rpt, testPhase{Name: "not-verified-request", Status: "pass", Duration: ms(t), Detail: "status=not_verified"}, verbose)
+		addPhase(c, rpt, testPhase{Name: "no-account-unverified", Status: "pass", Duration: ms(t), Detail: "same no_account — no enumeration leak"}, verbose)
 	}
 }
 
@@ -829,13 +827,13 @@ func verifyAuthLoginMultiAccountFunc() func(c *client, rpt *testReport, verbose 
 		}
 		addPhase(c, rpt, testPhase{Name: "setup-accounts", Status: "pass", Duration: ms(t), Detail: "2 ATs verified with " + sharedEmail}, verbose)
 
-		// Phase 2: Login request should return pick_account with 2+ accounts
+		// Phase 2: Login request auto-picks most recent — no account enumeration
 		t = time.Now()
 		baseURL := c.sdk.BaseURL() + "/api/v1"
 		body, _ := json.Marshal(map[string]string{"email": sharedEmail})
 		resp, err := http.Post(baseURL+"/auth/login", "application/json", bytes.NewReader(body))
 		if err != nil {
-			addPhase(c, rpt, testPhase{Name: "multi-login-request", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
+			addPhase(c, rpt, testPhase{Name: "multi-auto-pick", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
 			return
 		}
 		defer resp.Body.Close()
@@ -843,45 +841,14 @@ func verifyAuthLoginMultiAccountFunc() func(c *client, rpt *testReport, verbose 
 		var loginResp map[string]any
 		json.Unmarshal(data, &loginResp)
 		status := jsonStr(loginResp, "status")
-		if status != "pick_account" {
-			addPhase(c, rpt, testPhase{Name: "multi-login-request", Status: "fail", Duration: ms(t),
-				Error: fmt.Sprintf("expected status=pick_account, got: %s", string(data))}, verbose)
+		loginCode := jsonStr(loginResp, "code")
+		if status != "code_sent" || loginCode == "" {
+			addPhase(c, rpt, testPhase{Name: "multi-auto-pick", Status: "fail", Duration: ms(t),
+				Error: fmt.Sprintf("expected code_sent with code, got: %s", string(data))}, verbose)
 			return
 		}
-		accounts, _ := loginResp["accounts"].([]any)
-		if len(accounts) < 2 {
-			addPhase(c, rpt, testPhase{Name: "multi-login-request", Status: "fail", Duration: ms(t),
-				Error: fmt.Sprintf("expected >=2 accounts, got %d", len(accounts))}, verbose)
-			return
-		}
-		firstAcct, _ := accounts[0].(map[string]any)
-		suggested, _ := firstAcct["suggested"].(bool)
-		if !suggested {
-			addPhase(c, rpt, testPhase{Name: "multi-login-request", Status: "fail", Duration: ms(t),
-				Error: "first account should be suggested"}, verbose)
-			return
-		}
-		tokenID := jsonStr(firstAcct, "token_id")
-		addPhase(c, rpt, testPhase{Name: "multi-login-request", Status: "pass", Duration: ms(t),
-			Detail: fmt.Sprintf("%d accounts, suggested=%s", len(accounts), tokenID[:8])}, verbose)
-
-		// Phase 3: Login with a specific token_id
-		t = time.Now()
-		body, _ = json.Marshal(map[string]string{"email": sharedEmail, "token_id": tokenID})
-		resp2, err := http.Post(baseURL+"/auth/login", "application/json", bytes.NewReader(body))
-		if err != nil {
-			addPhase(c, rpt, testPhase{Name: "multi-login-pick", Status: "fail", Duration: ms(t), Error: err.Error()}, verbose)
-			return
-		}
-		defer resp2.Body.Close()
-		data, _ = io.ReadAll(resp2.Body)
-		json.Unmarshal(data, &loginResp)
-		if jsonStr(loginResp, "status") != "code_sent" || jsonStr(loginResp, "code") == "" {
-			addPhase(c, rpt, testPhase{Name: "multi-login-pick", Status: "fail", Duration: ms(t),
-				Error: fmt.Sprintf("expected code_sent, got: %s", string(data))}, verbose)
-			return
-		}
-		addPhase(c, rpt, testPhase{Name: "multi-login-pick", Status: "pass", Duration: ms(t), Detail: "code issued for chosen account"}, verbose)
+		addPhase(c, rpt, testPhase{Name: "multi-auto-pick", Status: "pass", Duration: ms(t),
+			Detail: "auto-picked most recent, no account list exposed"}, verbose)
 	}
 }
 
