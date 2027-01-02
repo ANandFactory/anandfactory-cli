@@ -554,11 +554,33 @@ func dispatch(c *client, cmd string, args []string) error {
 				return cmdSvcProviderDelete(c, args[2:])
 			case "instructions":
 				return cmdSvcProviderInstructions(c, args[2:])
+			case "health":
+				if len(args) < 3 {
+					return fmt.Errorf("usage: services providers health <id>")
+				}
+				data, err := c.get("/services/providers/" + args[2] + "/health")
+				if err != nil {
+					return err
+				}
+				c.printResult(data)
+				return nil
+			case "scale":
+				if len(args) < 4 {
+					return fmt.Errorf("usage: services providers scale <id> <up|down>")
+				}
+				data, err := c.post("/services/providers/"+args[2]+"/scale", map[string]string{"action": args[3]})
+				if err != nil {
+					return err
+				}
+				c.printResult(data)
+				return nil
 			default:
 				return fmt.Errorf("unknown subcommand: services providers %s", args[1])
 			}
 		case "transcribe":
 			return cmdSvcTranscribe(c, args[1:])
+		case "transcribe-raw":
+			return cmdSvcTranscribeRaw(c, args[1:])
 		case "calibrate":
 			return cmdSvcCalibrate(c, args[1:])
 		case "usage":
@@ -4775,6 +4797,62 @@ func cmdSvcTranscribe(c *client, args []string) error {
 		StationID:    stationID,
 		DeviceSerial: deviceSerial,
 	})
+	if err != nil {
+		return err
+	}
+	data, _ := json.Marshal(resp)
+	c.printResult(data)
+	return nil
+}
+
+func cmdSvcTranscribeRaw(c *client, args []string) error {
+	if len(args) < 3 {
+		return fmt.Errorf("usage: services transcribe-raw <provider_id> <program_id> <audio_file> --codec <name> --sample-rate <hz> [--channels <n>] [--station <id>] [--device <serial>]")
+	}
+	providerID := args[0]
+	programID := args[1]
+	filePath := args[2]
+	opts := &anandfactory.TranscribeRawOptions{Channels: 1}
+	stationID, deviceSerial := "", ""
+	for i := 3; i < len(args); i++ {
+		switch args[i] {
+		case "--codec":
+			if i+1 < len(args) {
+				opts.Codec = args[i+1]
+				i++
+			}
+		case "--sample-rate":
+			if i+1 < len(args) {
+				n, _ := strconv.Atoi(args[i+1])
+				opts.SampleRate = n
+				i++
+			}
+		case "--channels":
+			if i+1 < len(args) {
+				n, _ := strconv.Atoi(args[i+1])
+				opts.Channels = n
+				i++
+			}
+		case "--station":
+			if i+1 < len(args) {
+				stationID = args[i+1]
+				i++
+			}
+		case "--device":
+			if i+1 < len(args) {
+				deviceSerial = args[i+1]
+				i++
+			}
+		}
+	}
+	opts.StationID = stationID
+	opts.DeviceSerial = deviceSerial
+
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		return fmt.Errorf("read file: %w", err)
+	}
+	resp, err := c.sdk.TranscribeRaw(c.ctx(), providerID, programID, [][]byte{raw}, opts)
 	if err != nil {
 		return err
 	}

@@ -259,8 +259,11 @@ Commands:
 
   services invoke <provider> <model> <prompt>  Invoke model via device services
   services transcribe <provider> <program> <file>  Transcribe audio via ASR provider
+  services transcribe-raw <provider> <program> <file>  Transcribe raw audio frames
   services calibrate <provider> <program> <file>  Calibrate via vision provider
   services providers [list|create|get|update|delete]  Manage service providers (admin)
+  services providers health <id>         Check provider health status
+  services providers scale <id> <up|down>  Scale provider up/down (offload)
   services sessions [list|create|get|revoke]  Manage service sessions
   services usage [summary]               View service usage logs
   services budgets [set <org_id> <limit>]  View/set service budgets
@@ -924,6 +927,9 @@ var commandRegistry = []cmdDef{
 	{"services providers get", "GET", "/services/providers/:id", "Get service provider detail", []paramSchema{{"id", "uuid", true, "Provider ID"}}, nil, nil},
 	{"services providers update", "PATCH", "/services/providers/:id", "Update service provider (admin only)", []paramSchema{{"id", "uuid", true, "Provider ID"}}, []paramSchema{{"--name", "string", false, "Display name"}, {"--api-key", "string", false, "API key"}, {"--enabled", "bool", false, "Enable/disable"}, {"--models", "string", false, "Comma-separated model list"}}, nil},
 	{"services providers delete", "DELETE", "/services/providers/:id", "Delete service provider (admin only)", []paramSchema{{"id", "uuid", true, "Provider ID"}}, nil, nil},
+	{"services providers health", "GET", "/services/providers/:id/health", "Check provider health status", []paramSchema{{"id", "uuid", true, "Provider ID"}}, nil, nil},
+	{"services providers scale", "POST", "/services/providers/:id/scale", "Scale provider up or down (offload)", []paramSchema{{"id", "uuid", true, "Provider ID"}, {"action", "string", true, "Scale action (up|down)"}}, nil, nil},
+	{"services transcribe-raw", "POST", "/services/transcribe-raw", "Transcribe raw audio frames via ASR provider", []paramSchema{{"provider_id", "uuid", true, "ASR provider ID"}, {"program_id", "uuid", true, "Program ID"}, {"file", "file", true, "Raw audio file"}}, []paramSchema{{"--codec", "string", false, "Audio codec (opus, pcm16, pcm_s16le)"}, {"--sample-rate", "string", false, "Sample rate (16000)"}, {"--channels", "string", false, "Number of channels (1)"}}, nil},
 	{"services usage", "GET", "/services/usage", "List service usage logs", nil, nil, []string{"services usage summary"}},
 	{"services usage summary", "GET", "/services/usage/summary", "Service usage summary with budget info", nil, nil, nil},
 	{"services budgets", "GET", "/services/budgets", "Get service budget for org", nil, []paramSchema{{"--org", "uuid", false, "Org ID (admin)"}}, []string{"services budgets set <org_id> <limit>"}},
